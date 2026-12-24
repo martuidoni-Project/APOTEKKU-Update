@@ -1,0 +1,395 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helper Functions ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidMemberList(members) {
+      return members is list &&
+             members.size() >= 1 &&
+             members.size() <= 20 &&
+             members[0] is string &&
+             members[0].size() >= 1 &&
+             members[0].size() <= 128;
+    }
+
+    function isWarehouseMemberDoc(warehouseId) {
+      return exists(/databases/$(database)/documents/warehouses/$(warehouseId)) &&
+             (request.auth.uid in get(/databases/$(database)/documents/warehouses/$(warehouseId)).data.memberUids);
+    }
+
+    function isValidUserConfig(data) {
+      return isValidId(data.userId) &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80 &&
+             isValidId(data.activeWarehouseId) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWarehouseInvite(data) {
+      return isValidId(data.warehouseId) &&
+             data.warehouseName is string && data.warehouseName.size() >= 1 && data.warehouseName.size() <= 80 &&
+             isValidId(data.ownerId) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWarehouse(data) {
+      return data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             isValidId(data.ownerId) &&
+             isValidId(data.inviteCode) && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 32 &&
+             isValidMemberList(data.memberUids) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBatchEntry(e) {
+      return e is map &&
+             e.batchNumber is string && e.batchNumber.size() > 0 && e.batchNumber.size() <= 60 &&
+             e.expiryDateMillis is int && e.expiryDateMillis > 0 &&
+             e.stock is int && e.stock >= 0 &&
+             (e.size() == 3 ||
+              (e.size() == 5 &&
+               e.supplierName is string && e.supplierName.size() <= 100 &&
+               e.buyPrice is int && e.buyPrice >= 0 && e.buyPrice <= 1000000000));
+    }
+
+    function isValidBatchList(batches) {
+      return batches is list &&
+             batches.size() <= 10 &&
+             (batches.size() < 1 || isValidBatchEntry(batches[0])) &&
+             (batches.size() < 2 || isValidBatchEntry(batches[1]));
+    }
+
+    function isValidMedKeySet(keys) {
+      return keys.hasOnly([
+        'warehouseId', 'memberUids', 'barcode', 'name', 'genericName', 'category', 'unit',
+        'rackLocation', 'buyPrice', 'stock', 'minStock', 'batchNumber', 'supplierName',
+        'manufacturer', 'expiryDateMillis', 'batches', 'sellPrice', 'hasCustomSellPrice',
+        'buyDiscountPercent', 'includeTax11', 'marginPercent', 'unitsPerPack', 'retailUnitName',
+        'retailSellPrice', 'hasCustomRetailPrice', 'pbfDiscountStatus', 'pbfDiscountPercent',
+        'pbfHnaPerUnit', 'pbfDiscountSupplier', 'pbfDiscountUpdatedAtMillis',
+        'pricingUpdatedAtMillis', 'updatedByUid', 'createdAt', 'updatedAt'
+      ]);
+    }
+
+    function isValidMedicinePricing(d) {
+      return (!('sellPrice' in d) || (d.sellPrice is int && d.sellPrice >= 0 && d.sellPrice <= 1000000000)) &&
+             (!('hasCustomSellPrice' in d) || d.hasCustomSellPrice is bool) &&
+             (!('buyDiscountPercent' in d) || (d.buyDiscountPercent is number && d.buyDiscountPercent >= 0 && d.buyDiscountPercent <= 95)) &&
+             (!('includeTax11' in d) || d.includeTax11 is bool) &&
+             (!('marginPercent' in d) || (d.marginPercent is number && d.marginPercent >= 0 && d.marginPercent <= 500)) &&
+             (!('unitsPerPack' in d) || (d.unitsPerPack is int && d.unitsPerPack >= 1 && d.unitsPerPack <= 5000)) &&
+             (!('retailUnitName' in d) || (d.retailUnitName is string && d.retailUnitName.size() <= 24)) &&
+             (!('retailSellPrice' in d) || (d.retailSellPrice is int && d.retailSellPrice >= 0 && d.retailSellPrice <= 1000000000)) &&
+             (!('hasCustomRetailPrice' in d) || d.hasCustomRetailPrice is bool) &&
+             (!('pbfDiscountStatus' in d) || d.pbfDiscountStatus in ['UNRECORDED', 'DISCOUNTED', 'NO_DISCOUNT']) &&
+             (!('pbfDiscountPercent' in d) || (d.pbfDiscountPercent is number && d.pbfDiscountPercent >= 0 && d.pbfDiscountPercent <= 95)) &&
+             (!('pbfHnaPerUnit' in d) || (d.pbfHnaPerUnit is int && d.pbfHnaPerUnit >= 0 && d.pbfHnaPerUnit <= 1000000000)) &&
+             (!('pbfDiscountSupplier' in d) || (d.pbfDiscountSupplier is string && d.pbfDiscountSupplier.size() <= 100)) &&
+             (!('pbfDiscountUpdatedAtMillis' in d) || (d.pbfDiscountUpdatedAtMillis is int && d.pbfDiscountUpdatedAtMillis >= 0)) &&
+             (!('pricingUpdatedAtMillis' in d) || (d.pricingUpdatedAtMillis is int && d.pricingUpdatedAtMillis >= 0));
+    }
+
+    function isValidMedicineCore(d) {
+      return d.barcode is string && d.barcode.size() > 0 && d.barcode.size() <= 64 &&
+             d.name is string && d.name.size() > 0 && d.name.size() <= 120 &&
+             d.genericName is string && d.genericName.size() <= 120 &&
+             d.category is string && d.category.size() > 0 && d.category.size() <= 60 &&
+             d.unit is string && d.unit.size() > 0 && d.unit.size() <= 30 &&
+             d.rackLocation is string && d.rackLocation.size() > 0 && d.rackLocation.size() <= 60 &&
+             d.buyPrice is int && d.buyPrice >= 0 && d.buyPrice <= 1000000000 &&
+             d.stock is int && d.stock >= 0 && d.stock <= 10000000 &&
+             d.minStock is int && d.minStock >= 0 && d.minStock <= 1000000 &&
+             d.batchNumber is string && d.batchNumber.size() <= 60 &&
+             d.supplierName is string && d.supplierName.size() <= 100 &&
+             (!('manufacturer' in d) || (d.manufacturer is string && d.manufacturer.size() <= 100)) &&
+             d.expiryDateMillis is int && d.expiryDateMillis > 0 &&
+             (!('batches' in d) || isValidBatchList(d.batches));
+    }
+
+    function isValidMedicineFields(d) {
+      return isValidMemberList(d.memberUids) &&
+             isValidTimestamp(d.updatedAt) &&
+             isValidMedKeySet(d.keys()) &&
+             isValidMedicineCore(d) &&
+             isValidMedicinePricing(d);
+    }
+
+    function isValidStockMovement(data) {
+      return isValidId(data.warehouseId) &&
+             isValidMemberList(data.memberUids) &&
+             isValidId(data.medicineId) &&
+             data.medicineName is string && data.medicineName.size() >= 1 && data.medicineName.size() <= 120 &&
+             data.delta is int && data.delta != 0 && data.delta >= -10000000 && data.delta <= 10000000 &&
+             data.reason is string && data.reason.size() >= 1 && data.reason.size() <= 160 &&
+             data.batchNumber is string && data.batchNumber.size() <= 60 &&
+             isValidId(data.actorUid) &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidInvoiceLine(line) {
+      return line is map &&
+             line.keys().hasAll(['medicineId', 'medicineName', 'quantity', 'unit', 'buyPrice', 'batchNumber', 'manufacturer', 'expiryDateMillis']) &&
+             line.keys().hasOnly(['medicineId', 'medicineName', 'quantity', 'unit', 'buyPrice', 'batchNumber', 'manufacturer', 'expiryDateMillis']) &&
+             line.medicineId is string && line.medicineId.size() <= 128 &&
+             line.medicineName is string && line.medicineName.size() >= 1 && line.medicineName.size() <= 120 &&
+             line.quantity is int && line.quantity >= 1 && line.quantity <= 10000000 &&
+             line.unit is string && line.unit.size() >= 1 && line.unit.size() <= 30 &&
+             line.buyPrice is int && line.buyPrice >= 0 && line.buyPrice <= 1000000000 &&
+             line.batchNumber is string && line.batchNumber.size() <= 60 &&
+             line.manufacturer is string && line.manufacturer.size() <= 100 &&
+             line.expiryDateMillis is int && line.expiryDateMillis >= 0;
+    }
+
+    function isValidInvoiceArchive(data) {
+      return isValidId(data.warehouseId) &&
+             isValidMemberList(data.memberUids) &&
+             data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 60 &&
+             data.supplierName is string && data.supplierName.size() >= 1 && data.supplierName.size() <= 100 &&
+             data.totalItems is int && data.totalItems >= 1 && data.totalItems <= 40 &&
+             data.totalUnits is int && data.totalUnits >= 1 && data.totalUnits <= 10000000 &&
+             data.totalAmount is int && data.totalAmount >= 0 && data.totalAmount <= 1000000000000 &&
+             data.items is list && data.items.size() >= 1 && data.items.size() <= 40 &&
+             isValidInvoiceLine(data.items[0]) &&
+             (data.items.size() <= 1 || isValidInvoiceLine(data.items[1])) &&
+             isValidId(data.actorUid) &&
+             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    // --- Collection Rules ---
+
+    match /app_config/latest_release {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'activeWarehouseId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'activeWarehouseId', 'createdAt', 'updatedAt']) &&
+                       isValidUserConfig(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidUserConfig(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'activeWarehouseId', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+    }
+
+    match /warehouse_invites/{inviteCode} {
+      allow get: if isSignedIn() && isValidId(inviteCode);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       incoming().ownerId == request.auth.uid &&
+                       incoming().keys().hasAll(['warehouseId', 'warehouseName', 'ownerId', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['warehouseId', 'warehouseName', 'ownerId', 'createdAt', 'updatedAt']) &&
+                       isValidWarehouseInvite(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(inviteCode) &&
+                       isValidWarehouseInvite(incoming()) &&
+                       existing().ownerId == request.auth.uid &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['warehouseId', 'warehouseName', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(inviteCode) && existing().ownerId == request.auth.uid;
+    }
+
+    match /warehouses/{warehouseId} {
+      allow get: if isSignedIn() && isValidId(warehouseId) && (resource == null || (request.auth.uid in existing().memberUids));
+      allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+
+      allow create: if isSignedIn() &&
+                       isValidId(warehouseId) &&
+                       incoming().ownerId == request.auth.uid &&
+                       (request.auth.uid in incoming().memberUids) &&
+                       incoming().memberUids.size() == 1 &&
+                       incoming().keys().hasAll(['name', 'ownerId', 'inviteCode', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['name', 'ownerId', 'inviteCode', 'memberUids', 'createdAt', 'updatedAt']) &&
+                       isValidWarehouse(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(warehouseId) &&
+                       isValidWarehouse(incoming()) &&
+                       incoming().ownerId == existing().ownerId &&
+                       incoming().inviteCode == existing().inviteCode &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         // Action 1: Existing member updates warehouse name
+                         ((request.auth.uid in existing().memberUids) &&
+                          incoming().memberUids == existing().memberUids &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt'])) ||
+                         // Action 2: Authenticated user joins via valid invite code
+                         (!(request.auth.uid in existing().memberUids) &&
+                          incoming().name == existing().name &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                          incoming().memberUids.hasAll(existing().memberUids) &&
+                          incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+                          (request.auth.uid in incoming().memberUids) &&
+                          exists(/databases/$(database)/documents/warehouse_invites/$(existing().inviteCode)))
+                       );
+
+      allow delete: if isSignedIn() && isValidId(warehouseId) && existing().ownerId == request.auth.uid;
+
+      match /medicines/{medicineId} {
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isSignedIn() && isValidId(warehouseId) && isValidId(medicineId) &&
+                      ((resource == null && isWarehouseMemberDoc(warehouseId)) ||
+                       (resource != null && (request.auth.uid in existing().memberUids)));
+
+        allow create: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(medicineId) &&
+                         request.resource.data.warehouseId == warehouseId &&
+                         request.resource.data.updatedByUid == request.auth.uid &&
+                         (request.auth.uid in request.resource.data.memberUids) &&
+                         isValidTimestamp(request.resource.data.createdAt) &&
+                         isValidMedicineFields(request.resource.data) &&
+                         isWarehouseMemberDoc(warehouseId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(medicineId) &&
+                         (request.auth.uid in resource.data.memberUids) &&
+                         request.resource.data.warehouseId == resource.data.warehouseId &&
+                         request.resource.data.createdAt == resource.data.createdAt &&
+                         (
+                           (request.resource.data.updatedByUid == request.auth.uid &&
+                            (request.auth.uid in request.resource.data.memberUids) &&
+                            isValidMedicineFields(request.resource.data)) ||
+                           (request.resource.data.updatedByUid != request.auth.uid &&
+                            request.resource.data.updatedByUid == resource.data.updatedByUid &&
+                            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                            isValidMemberList(request.resource.data.memberUids) &&
+                            isValidTimestamp(request.resource.data.updatedAt) &&
+                            isWarehouseMemberDoc(warehouseId))
+                         );
+
+        allow delete: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(medicineId) &&
+                         (request.auth.uid in existing().memberUids) &&
+                         isWarehouseMemberDoc(warehouseId);
+      }
+
+      match /stock_movements/{movementId} {
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isSignedIn() && isValidId(warehouseId) && isValidId(movementId) &&
+                      ((resource == null && isWarehouseMemberDoc(warehouseId)) ||
+                       (resource != null && (request.auth.uid in existing().memberUids)));
+
+        allow create: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(movementId) &&
+                         incoming().warehouseId == warehouseId &&
+                         incoming().actorUid == request.auth.uid &&
+                         (request.auth.uid in incoming().memberUids) &&
+                         incoming().keys().hasAll(['warehouseId', 'memberUids', 'medicineId', 'medicineName', 'delta', 'reason', 'batchNumber', 'actorUid', 'actorName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['warehouseId', 'memberUids', 'medicineId', 'medicineName', 'delta', 'reason', 'batchNumber', 'actorUid', 'actorName', 'createdAt', 'updatedAt']) &&
+                         isValidStockMovement(incoming()) &&
+                         isWarehouseMemberDoc(warehouseId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(movementId) &&
+                         isValidStockMovement(incoming()) &&
+                         incoming().warehouseId == existing().warehouseId &&
+                         incoming().medicineId == existing().medicineId &&
+                         incoming().delta == existing().delta &&
+                         incoming().actorUid == existing().actorUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         (request.auth.uid in existing().memberUids) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                         isWarehouseMemberDoc(warehouseId);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(movementId) &&
+                         (request.auth.uid in existing().memberUids) &&
+                         isWarehouseMemberDoc(warehouseId);
+      }
+
+      match /invoices/{invoiceId} {
+        allow list: if isSignedIn() && (request.auth.uid in resource.data.memberUids);
+        allow get: if isSignedIn() && isValidId(warehouseId) && isValidId(invoiceId) &&
+                      ((resource == null && isWarehouseMemberDoc(warehouseId)) ||
+                       (resource != null && (request.auth.uid in existing().memberUids)));
+
+        allow create: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(invoiceId) &&
+                         incoming().warehouseId == warehouseId &&
+                         incoming().actorUid == request.auth.uid &&
+                         (request.auth.uid in incoming().memberUids) &&
+                         incoming().keys().hasAll(['warehouseId', 'memberUids', 'invoiceNumber', 'supplierName', 'totalItems', 'totalUnits', 'totalAmount', 'items', 'actorUid', 'actorName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['warehouseId', 'memberUids', 'invoiceNumber', 'supplierName', 'totalItems', 'totalUnits', 'totalAmount', 'items', 'actorUid', 'actorName', 'createdAt', 'updatedAt']) &&
+                         isValidInvoiceArchive(incoming()) &&
+                         isWarehouseMemberDoc(warehouseId);
+
+        allow update: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(invoiceId) &&
+                         isValidInvoiceArchive(incoming()) &&
+                         incoming().warehouseId == existing().warehouseId &&
+                         incoming().invoiceNumber == existing().invoiceNumber &&
+                         incoming().supplierName == existing().supplierName &&
+                         incoming().totalItems == existing().totalItems &&
+                         incoming().totalUnits == existing().totalUnits &&
+                         incoming().totalAmount == existing().totalAmount &&
+                         incoming().items == existing().items &&
+                         incoming().actorUid == existing().actorUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         (request.auth.uid in existing().memberUids) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                         isWarehouseMemberDoc(warehouseId);
+
+        allow delete: if isSignedIn() &&
+                         isValidId(warehouseId) &&
+                         isValidId(invoiceId) &&
+                         (request.auth.uid in existing().memberUids) &&
+                         isWarehouseMemberDoc(warehouseId);
+      }
+    }
+  }
+}

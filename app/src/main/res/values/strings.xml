@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">ApotekKu</string>
+    <string name="tagline_realtime">Stok Gudang Obat • Sinkron Realtime</string>
+    <string name="nav_inventory">Stok Gudang</string>
+    <string name="nav_pbf">Per PBF</string>
+    <string name="nav_restock">Restok</string>
+    <string name="nav_expiry">Kadaluarsa</string>
+    <string name="nav_mutations">Mutasi</string>
+    <string name="nav_cashier">Kasir</string>
+    <string name="cashier_offline_subtitle">Mode Kasir Offline • Kirim saat tutup apotek</string>
+    <string name="scan_barcode">Scan Barcode</string>
+    <string name="low_stock_channel_name">Peringatan Stok Menipis</string>
+    <string name="low_stock_channel_desc">Notifikasi otomatis saat stok obat di gudang mencapai batas minimum atau hampir habis</string>
+    <string name="share_and_sync_title">Bagikan APK &amp; Sinkron Realtime</string>
+    <string name="cashier_printer_bluetooth">Printer Bluetooth</string>
+    <string name="cashier_print_receipt">Cetak Struk</string>
+    <string name="cashier_choose_printer">Pilih Printer</string>
+</resources>

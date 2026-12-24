@@ -1,0 +1,406 @@
+{
+  "entities": {
+    "UserConfig": {
+      "title": "UserConfig",
+      "description": "Private user configuration tracking the active shared warehouse ID.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in warehouse activity logs."
+        },
+        "activeWarehouseId": {
+          "type": "string",
+          "description": "ID of the warehouse currently synced by this user."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["userId", "displayName", "activeWarehouseId", "createdAt", "updatedAt"]
+    },
+    "WarehouseInvite": {
+      "title": "WarehouseInvite",
+      "description": "Lookup record mapping a shareable invite code to a warehouse ID.",
+      "type": "object",
+      "properties": {
+        "warehouseId": {
+          "type": "string",
+          "description": "Target shared warehouse document ID."
+        },
+        "warehouseName": {
+          "type": "string",
+          "description": "Human-readable warehouse name."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the warehouse owner."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["warehouseId", "warehouseName", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Warehouse": {
+      "title": "Warehouse",
+      "description": "Shared pharmacy warehouse root document with member access control.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the pharmacy warehouse."
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the warehouse creator."
+        },
+        "inviteCode": {
+          "type": "string",
+          "description": "Shareable invite code for joining this warehouse."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list of authorized member UIDs (max 20)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": ["name", "ownerId", "inviteCode", "memberUids", "createdAt", "updatedAt"]
+    },
+    "Medicine": {
+      "title": "Medicine",
+      "description": "Medicine stock item inside a shared warehouse.",
+      "type": "object",
+      "properties": {
+        "warehouseId": {
+          "type": "string",
+          "description": "Parent warehouse document ID."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized member UIDs from parent warehouse for secure list queries."
+        },
+        "barcode": {
+          "type": "string",
+          "description": "EAN/QR package barcode."
+        },
+        "name": {
+          "type": "string",
+          "description": "Brand or medicine name."
+        },
+        "genericName": {
+          "type": "string",
+          "description": "Generic active ingredient."
+        },
+        "category": {
+          "type": "string",
+          "description": "Medicine category."
+        },
+        "unit": {
+          "type": "string",
+          "description": "Stock unit (Box, Botol, Strip, etc.)."
+        },
+        "rackLocation": {
+          "type": "string",
+          "description": "Warehouse shelf/rack location."
+        },
+        "buyPrice": {
+          "type": "integer",
+          "description": "Purchase price per unit in Rupiah."
+        },
+        "stock": {
+          "type": "integer",
+          "description": "Current warehouse stock count."
+        },
+        "minStock": {
+          "type": "integer",
+          "description": "Low-stock alert threshold."
+        },
+        "batchNumber": {
+          "type": "string",
+          "description": "Batch or lot number."
+        },
+        "supplierName": {
+          "type": "string",
+          "description": "Supplier/PBF distributor name."
+        },
+        "manufacturer": {
+          "type": "string",
+          "description": "Pharmaceutical manufacturer / factory name (Nama Pabrik / Prinsipal)."
+        },
+        "expiryDateMillis": {
+          "type": "integer",
+          "description": "Expiration date in epoch milliseconds."
+        },
+        "batches": {
+          "type": "array",
+          "description": "Optional FEFO-ordered list of active stock batches ({batchNumber, expiryDateMillis, stock, supplierName, buyPrice})."
+        },
+        "sellPrice": {
+          "type": "integer",
+          "description": "Optional cloud-synced sell price per pack in Rupiah."
+        },
+        "hasCustomSellPrice": {
+          "type": "boolean",
+          "description": "Optional flag indicating whether sellPrice is manually overridden."
+        },
+        "buyDiscountPercent": {
+          "type": "number",
+          "description": "Optional manual buy discount percentage (0-95) used in sell price formula."
+        },
+        "includeTax11": {
+          "type": "boolean",
+          "description": "Optional flag indicating whether PPN 11% is included in sell price calculation."
+        },
+        "marginPercent": {
+          "type": "number",
+          "description": "Optional profit margin percentage (0-500) used in sell price calculation."
+        },
+        "unitsPerPack": {
+          "type": "integer",
+          "description": "Optional number of retail units inside 1 warehouse pack (1-5000)."
+        },
+        "retailUnitName": {
+          "type": "string",
+          "description": "Optional retail unit label (Strip, Lembar, Tablet, etc.)."
+        },
+        "retailSellPrice": {
+          "type": "integer",
+          "description": "Optional cloud-synced sell price per retail unit in Rupiah."
+        },
+        "hasCustomRetailPrice": {
+          "type": "boolean",
+          "description": "Optional flag indicating whether retailSellPrice is manually overridden."
+        },
+        "pbfDiscountStatus": {
+          "type": "string",
+          "description": "Optional PBF discount tracking status (UNRECORDED, DISCOUNTED, NO_DISCOUNT)."
+        },
+        "pbfDiscountPercent": {
+          "type": "number",
+          "description": "Optional recorded PBF invoice discount percentage (0-95)."
+        },
+        "pbfHnaPerUnit": {
+          "type": "integer",
+          "description": "Optional recorded HNA per unit before discount from PBF invoice."
+        },
+        "pbfDiscountSupplier": {
+          "type": "string",
+          "description": "Optional supplier name associated with recorded PBF discount."
+        },
+        "pbfDiscountUpdatedAtMillis": {
+          "type": "integer",
+          "description": "Optional epoch millis when PBF discount metadata was last synced."
+        },
+        "pricingUpdatedAtMillis": {
+          "type": "integer",
+          "description": "Optional epoch millis when pricing/retail settings were last synced."
+        },
+        "updatedByUid": {
+          "type": "string",
+          "description": "UID of the member who last created or updated this medicine."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "warehouseId",
+        "memberUids",
+        "barcode",
+        "name",
+        "genericName",
+        "category",
+        "unit",
+        "rackLocation",
+        "buyPrice",
+        "stock",
+        "minStock",
+        "batchNumber",
+        "supplierName",
+        "expiryDateMillis",
+        "updatedByUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "StockMovement": {
+      "title": "StockMovement",
+      "description": "Immutable stock movement audit log entry for a shared warehouse.",
+      "type": "object",
+      "properties": {
+        "warehouseId": {
+          "type": "string",
+          "description": "Parent warehouse document ID."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized member UIDs from parent warehouse for secure list queries."
+        },
+        "medicineId": {
+          "type": "string",
+          "description": "Referenced medicine document ID."
+        },
+        "medicineName": {
+          "type": "string",
+          "description": "Name of medicine at time of movement."
+        },
+        "delta": {
+          "type": "integer",
+          "description": "Positive or negative stock change."
+        },
+        "reason": {
+          "type": "string",
+          "description": "Reason for stock adjustment."
+        },
+        "batchNumber": {
+          "type": "string",
+          "description": "Batch number affected."
+        },
+        "actorUid": {
+          "type": "string",
+          "description": "UID of user performing the movement."
+        },
+        "actorName": {
+          "type": "string",
+          "description": "Display name of user performing the movement."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server update timestamp (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "warehouseId",
+        "memberUids",
+        "medicineId",
+        "medicineName",
+        "delta",
+        "reason",
+        "batchNumber",
+        "actorUid",
+        "actorName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InvoiceArchive": {
+      "title": "InvoiceArchive",
+      "description": "Archived PBF invoice intake record with itemized prices and batches.",
+      "type": "object",
+      "properties": {
+        "warehouseId": { "type": "string", "description": "Parent warehouse document ID." },
+        "memberUids": { "type": "array", "description": "Denormalized member UIDs from parent warehouse." },
+        "invoiceNumber": { "type": "string", "description": "Supplier invoice number." },
+        "supplierName": { "type": "string", "description": "PBF distributor name." },
+        "totalItems": { "type": "integer", "description": "Number of line items in invoice." },
+        "totalUnits": { "type": "integer", "description": "Total quantity across all line items." },
+        "totalAmount": { "type": "integer", "description": "Total invoice purchase value in Rupiah." },
+        "items": { "type": "array", "description": "List of archived line items ({medicineId, medicineName, quantity, unit, buyPrice, batchNumber, manufacturer, expiryDateMillis})." },
+        "actorUid": { "type": "string", "description": "UID of staff who recorded the invoice." },
+        "actorName": { "type": "string", "description": "Name of staff who recorded the invoice." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server creation timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server update timestamp." }
+      },
+      "required": [
+        "warehouseId",
+        "memberUids",
+        "invoiceNumber",
+        "supplierName",
+        "totalItems",
+        "totalUnits",
+        "totalAmount",
+        "items",
+        "actorUid",
+        "actorName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AppReleaseConfig": {
+      "title": "AppReleaseConfig",
+      "description": "Read-only admin-managed metadata pointing to the latest ApotekKu APK release hosted externally (e.g. GitHub Releases).",
+      "type": "object",
+      "properties": {
+        "versionCode": { "type": "integer", "description": "Android versionCode of the latest release." },
+        "versionName": { "type": "string", "description": "Display version name (e.g. 1.2)." },
+        "apkUrl": { "type": "string", "description": "HTTPS download URL to the signed APK file." },
+        "releaseNotes": { "type": "string", "description": "Short Indonesian summary of changes in the release." },
+        "fileSizeBytes": { "type": "integer", "description": "Optional APK file size in bytes." },
+        "isMandatory": { "type": "boolean", "description": "Optional flag indicating whether update should hide skip/later buttons." },
+        "sha256": { "type": "string", "description": "Optional SHA-256 hex checksum of the APK for integrity verification." }
+      },
+      "required": ["versionCode", "versionName", "apkUrl"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserConfig" },
+      "description": "Stores each signed-in user's active warehouse configuration."
+    },
+    "/warehouse_invites/{inviteCode}": {
+      "schema": { "$ref": "#/entities/WarehouseInvite" },
+      "description": "Maps non-enumerable invite codes to shared warehouse IDs."
+    },
+    "/warehouses/{warehouseId}": {
+      "schema": { "$ref": "#/entities/Warehouse" },
+      "description": "Shared warehouse root document containing membership and invite metadata."
+    },
+    "/warehouses/{warehouseId}/medicines/{medicineId}": {
+      "schema": { "$ref": "#/entities/Medicine" },
+      "description": "Real-time synchronized medicine catalog for a shared warehouse."
+    },
+    "/warehouses/{warehouseId}/stock_movements/{movementId}": {
+      "schema": { "$ref": "#/entities/StockMovement" },
+      "description": "Real-time audit log of stock adjustments inside a shared warehouse."
+    },
+    "/warehouses/{warehouseId}/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/InvoiceArchive" },
+      "description": "Archived PBF invoice records for history and supplier price comparison."
+    },
+    "/app_config/latest_release": {
+      "schema": { "$ref": "#/entities/AppReleaseConfig" },
+      "description": "Read-only latest APK release metadata for the in-app update checker."
+    }
+  }
+}

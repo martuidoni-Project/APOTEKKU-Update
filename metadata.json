@@ -1,0 +1,6 @@
+{
+  "name": "ApotekKu",
+  "description": "Aplikasi offline manajemen stok gudang obat-obatan apotek lengkap dengan pemindai barcode, pantau kadaluarsa FEFO, riwayat mutasi stok, dan notifikasi otomatis stok menipis.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
