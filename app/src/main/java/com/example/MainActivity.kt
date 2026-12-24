@@ -847,11 +847,26 @@ private fun WarehouseAppShell(
                                         viewModel.saveMedicine(med) { saved ->
                                             if (meta != null) {
                                                 if (meta.status == com.example.data.local.cashier.PbfDiscountStatus.UNRECORDED) {
-                                                    cashierViewModel.updatePbfDiscountStatus(
-                                                        medicineId = saved.id,
-                                                        status = com.example.data.local.cashier.PbfDiscountStatus.UNRECORDED,
-                                                        discountPercent = 0.0
-                                                    )
+                                                    if (meta.updateDiscountMeta) {
+                                                        cashierViewModel.updatePbfDiscountStatus(
+                                                            medicineId = saved.id,
+                                                            status = com.example.data.local.cashier.PbfDiscountStatus.UNRECORDED,
+                                                            discountPercent = 0.0
+                                                        )
+                                                    }
+                                                    if (meta.retailUnitsPerPack > 1) {
+                                                        cashierViewModel.recordInvoiceDiscountMetadata(
+                                                            entries = listOf(
+                                                                meta.copy(
+                                                                    medicineId = saved.id,
+                                                                    medicineName = com.example.util.MedicineMatcher
+                                                                        .formatCleanDisplayName(saved.name),
+                                                                    updateDiscountMeta = false
+                                                                )
+                                                            ),
+                                                            syncToCloud = false
+                                                        )
+                                                    }
                                                 } else {
                                                     cashierViewModel.recordInvoiceDiscountMetadata(
                                                         entries = listOf(

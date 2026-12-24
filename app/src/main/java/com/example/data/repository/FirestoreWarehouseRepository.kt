@@ -846,21 +846,35 @@ class FirestoreWarehouseRepository(
                             incomingSupplierName = normalizedMed.supplierName,
                             incomingBuyPrice = finalBuyPrice
                         )
-                        tx.update(
-                            existingRef,
-                            mapOf(
-                                "stock" to batchAdded.totalStock,
-                                "batchNumber" to batchAdded.primaryBatchNumber,
-                                "expiryDateMillis" to batchAdded.primaryExpiryMillis,
-                                "supplierName" to normalizedMed.supplierName,
-                                "manufacturer" to finalManufacturer,
-                                "buyPrice" to finalBuyPrice,
-                                "batches" to BatchFefoHelper.toFirestoreBatchList(batchAdded.batches),
-                                "memberUids" to safeMembers,
-                                "updatedByUid" to activeUid,
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
+                        val updateMap = mutableMapOf<String, Any>(
+                            "stock" to batchAdded.totalStock,
+                            "batchNumber" to batchAdded.primaryBatchNumber,
+                            "expiryDateMillis" to batchAdded.primaryExpiryMillis,
+                            "supplierName" to normalizedMed.supplierName,
+                            "manufacturer" to finalManufacturer,
+                            "buyPrice" to finalBuyPrice,
+                            "batches" to BatchFefoHelper.toFirestoreBatchList(batchAdded.batches),
+                            "memberUids" to safeMembers,
+                            "updatedByUid" to activeUid,
+                            "updatedAt" to FieldValue.serverTimestamp()
                         )
+                        if (normalizedMed.unitsPerPack > 1) {
+                            updateMap["unitsPerPack"] = normalizedMed.unitsPerPack.coerceIn(1, 5000)
+                            updateMap["retailUnitName"] = normalizedMed.retailUnitName.trim().ifBlank { "Strip" }.take(24)
+                        }
+                        if (normalizedMed.pricingUpdatedAtMillis > 0L) {
+                            updateMap["sellPrice"] = normalizedMed.sellPrice.coerceIn(0L, 1_000_000_000L)
+                            updateMap["hasCustomSellPrice"] = normalizedMed.hasCustomSellPrice
+                            updateMap["buyDiscountPercent"] = normalizedMed.buyDiscountPercent.coerceIn(0.0, 95.0)
+                            updateMap["includeTax11"] = normalizedMed.includeTax11
+                            updateMap["marginPercent"] = normalizedMed.marginPercent.coerceIn(0.0, 500.0)
+                            updateMap["unitsPerPack"] = normalizedMed.unitsPerPack.coerceIn(1, 5000)
+                            updateMap["retailUnitName"] = normalizedMed.retailUnitName.trim().ifBlank { "Strip" }.take(24)
+                            updateMap["retailSellPrice"] = normalizedMed.retailSellPrice.coerceIn(0L, 1_000_000_000L)
+                            updateMap["hasCustomRetailPrice"] = normalizedMed.hasCustomRetailPrice
+                            updateMap["pricingUpdatedAtMillis"] = normalizedMed.pricingUpdatedAtMillis.coerceAtLeast(0L)
+                        }
+                        tx.update(existingRef, updateMap)
                         val addedDelta = batchAdded.totalStock - liveMed.stock
                         if (addedDelta != 0) {
                             val movRef = movCol.document(generateOrderedMovementId())
@@ -887,6 +901,20 @@ class FirestoreWarehouseRepository(
                             manufacturer = finalManufacturer,
                             buyPrice = finalBuyPrice,
                             batches = batchAdded.batches,
+                            unitsPerPack = if (normalizedMed.unitsPerPack > 1 || normalizedMed.pricingUpdatedAtMillis > 0L) {
+                                normalizedMed.unitsPerPack.coerceIn(1, 5000)
+                            } else liveMed.unitsPerPack,
+                            retailUnitName = if (normalizedMed.unitsPerPack > 1 || normalizedMed.pricingUpdatedAtMillis > 0L) {
+                                normalizedMed.retailUnitName.trim().ifBlank { "Strip" }.take(24)
+                            } else liveMed.retailUnitName,
+                            includeTax11 = if (normalizedMed.pricingUpdatedAtMillis > 0L) normalizedMed.includeTax11 else liveMed.includeTax11,
+                            sellPrice = if (normalizedMed.pricingUpdatedAtMillis > 0L) normalizedMed.sellPrice else liveMed.sellPrice,
+                            hasCustomSellPrice = if (normalizedMed.pricingUpdatedAtMillis > 0L) normalizedMed.hasCustomSellPrice else liveMed.hasCustomSellPrice,
+                            buyDiscountPercent = if (normalizedMed.pricingUpdatedAtMillis > 0L) normalizedMed.buyDiscountPercent else liveMed.buyDiscountPercent,
+                            marginPercent = if (normalizedMed.pricingUpdatedAtMillis > 0L) normalizedMed.marginPercent else liveMed.marginPercent,
+                            retailSellPrice = if (normalizedMed.pricingUpdatedAtMillis > 0L) normalizedMed.retailSellPrice else liveMed.retailSellPrice,
+                            hasCustomRetailPrice = if (normalizedMed.pricingUpdatedAtMillis > 0L) normalizedMed.hasCustomRetailPrice else liveMed.hasCustomRetailPrice,
+                            pricingUpdatedAtMillis = if (normalizedMed.pricingUpdatedAtMillis > 0L) normalizedMed.pricingUpdatedAtMillis else liveMed.pricingUpdatedAtMillis,
                             memberUids = safeMembers,
                             updatedByUid = activeUid
                         )
@@ -934,28 +962,42 @@ class FirestoreWarehouseRepository(
                         existingFallbackSupplier = oldMed.supplierName,
                         existingFallbackBuyPrice = oldMed.buyPrice
                     )
-                    tx.update(
-                        docRef,
-                        mapOf(
-                            "barcode" to normalizedMed.barcode,
-                            "name" to normalizedMed.name,
-                            "genericName" to normalizedMed.genericName,
-                            "category" to normalizedMed.category,
-                            "unit" to normalizedMed.unit,
-                            "rackLocation" to normalizedMed.rackLocation,
-                            "buyPrice" to normalizedMed.buyPrice,
-                            "stock" to batchSync.totalStock,
-                            "minStock" to normalizedMed.minStock,
-                            "batchNumber" to batchSync.primaryBatchNumber,
-                            "supplierName" to normalizedMed.supplierName,
-                            "manufacturer" to normalizedMed.manufacturer,
-                            "expiryDateMillis" to batchSync.primaryExpiryMillis,
-                            "batches" to BatchFefoHelper.toFirestoreBatchList(batchSync.batches),
-                            "memberUids" to safeMembers,
-                            "updatedByUid" to activeUid,
-                            "updatedAt" to FieldValue.serverTimestamp()
-                        )
+                    val editMap = mutableMapOf<String, Any>(
+                        "barcode" to normalizedMed.barcode,
+                        "name" to normalizedMed.name,
+                        "genericName" to normalizedMed.genericName,
+                        "category" to normalizedMed.category,
+                        "unit" to normalizedMed.unit,
+                        "rackLocation" to normalizedMed.rackLocation,
+                        "buyPrice" to normalizedMed.buyPrice,
+                        "stock" to batchSync.totalStock,
+                        "minStock" to normalizedMed.minStock,
+                        "batchNumber" to batchSync.primaryBatchNumber,
+                        "supplierName" to normalizedMed.supplierName,
+                        "manufacturer" to normalizedMed.manufacturer,
+                        "expiryDateMillis" to batchSync.primaryExpiryMillis,
+                        "batches" to BatchFefoHelper.toFirestoreBatchList(batchSync.batches),
+                        "memberUids" to safeMembers,
+                        "updatedByUid" to activeUid,
+                        "updatedAt" to FieldValue.serverTimestamp()
                     )
+                    if (normalizedMed.unitsPerPack > 1) {
+                        editMap["unitsPerPack"] = normalizedMed.unitsPerPack.coerceIn(1, 5000)
+                        editMap["retailUnitName"] = normalizedMed.retailUnitName.trim().ifBlank { "Strip" }.take(24)
+                    }
+                    if (normalizedMed.pricingUpdatedAtMillis > 0L) {
+                        editMap["sellPrice"] = normalizedMed.sellPrice.coerceIn(0L, 1_000_000_000L)
+                        editMap["hasCustomSellPrice"] = normalizedMed.hasCustomSellPrice
+                        editMap["buyDiscountPercent"] = normalizedMed.buyDiscountPercent.coerceIn(0.0, 95.0)
+                        editMap["includeTax11"] = normalizedMed.includeTax11
+                        editMap["marginPercent"] = normalizedMed.marginPercent.coerceIn(0.0, 500.0)
+                        editMap["unitsPerPack"] = normalizedMed.unitsPerPack.coerceIn(1, 5000)
+                        editMap["retailUnitName"] = normalizedMed.retailUnitName.trim().ifBlank { "Strip" }.take(24)
+                        editMap["retailSellPrice"] = normalizedMed.retailSellPrice.coerceIn(0L, 1_000_000_000L)
+                        editMap["hasCustomRetailPrice"] = normalizedMed.hasCustomRetailPrice
+                        editMap["pricingUpdatedAtMillis"] = normalizedMed.pricingUpdatedAtMillis.coerceAtLeast(0L)
+                    }
+                    tx.update(docRef, editMap)
                     val delta = batchSync.totalStock - oldMed.stock
                     if (delta != 0) {
                         val movRef = movCol.document(generateOrderedMovementId())

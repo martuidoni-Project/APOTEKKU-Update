@@ -101,6 +101,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.ai.InvoiceIntelligenceHelper
 import com.example.data.local.cashier.CashierCalculations
 import com.example.data.local.cashier.CashierProduct
 import com.example.data.local.cashier.InvoicePbfDiscountMeta
@@ -743,6 +744,7 @@ fun InventoryScreen(
         val editingCashierProduct = editingMedicine?.let { cashierProductsById[it.id] }
         MedicineFormDialog(
             initial = editingMedicine,
+            initialCashierProduct = editingCashierProduct,
             initialDiscountStatus = editingCashierProduct?.pbfDiscountStatus ?: PbfDiscountStatus.UNRECORDED,
             initialDiscountPercent = editingCashierProduct?.pbfDiscountPercent ?: 0.0,
             prefillBarcode = prefillBarcodeForNew,
@@ -1284,8 +1286,39 @@ internal data class DuplicateMedicineMatch(
     val reason: String
 )
 
+internal enum class ManualPriceBasis(
+    val label: String,
+    val testTag: String,
+    val hint: String,
+    val addPpnToStoredPrice: Boolean,
+    val cashierIncludeTax11: Boolean
+) {
+    NETTO(
+        label = "Netto (Setelah Diskon)",
+        testTag = "manual_price_mode_netto",
+        hint = "Modal disimpan netto. Kasir otomatis menghitung +PPN 11% + Laba 10%.",
+        addPpnToStoredPrice = false,
+        cashierIncludeTax11 = true
+    ),
+    INCLUDED_PPN(
+        label = "Sudah Ada PPN",
+        testTag = "manual_price_mode_ppn_included",
+        hint = "Modal sudah termasuk PPN dari PBF (tanpa +PPN lagi). Kasir hanya menambahkan Laba 10%.",
+        addPpnToStoredPrice = false,
+        cashierIncludeTax11 = false
+    ),
+    ADD_PPN_11(
+        label = "+ PPN 11%",
+        testTag = "manual_price_mode_ppn",
+        hint = "Modal gudang ditambah PPN 11%. Kasir hanya menambahkan Laba 10% (tanpa PPN ganda).",
+        addPpnToStoredPrice = true,
+        cashierIncludeTax11 = false
+    )
+}
+
 internal object MedicineFormHelper {
     val COMMON_UNITS = listOf("Box", "Strip", "Botol", "Tube", "Vial", "Sachet", "Pcs")
+    val RETAIL_UNIT_CHOICES = listOf("Strip", "Lembar", "Tablet", "Kapsul", "Sachet", "Botol", "Ampul", "Pcs")
     val MIN_STOCK_PRESETS = listOf(5, 10, 20, 50)
     val DEFAULT_RACK_PRESETS = listOf("Rak A-01", "Rak A-02", "Rak B-01", "Etalase", "Kulkas")
 
@@ -1422,6 +1455,7 @@ internal object MedicineFormHelper {
 @Composable
 private fun MedicineFormDialog(
     initial: Medicine?,
+    initialCashierProduct: CashierProduct? = null,
     initialDiscountStatus: PbfDiscountStatus = PbfDiscountStatus.UNRECORDED,
     initialDiscountPercent: Double = 0.0,
     prefillBarcode: String?,
@@ -1556,6 +1590,26 @@ private fun MedicineFormDialog(
         // Default to already-net when editing an item already flagged as DISCOUNTED to avoid double-deducting
         mutableStateOf(!(initial != null && initialDiscountStatus == PbfDiscountStatus.DISCOUNTED))
     }
+    val initialPriceBasis = remember(initial, initialCashierProduct) {
+        val includeTax = initialCashierProduct?.includeTax11 ?: initial?.includeTax11 ?: true
+        if (includeTax) ManualPriceBasis.NETTO else ManualPriceBasis.INCLUDED_PPN
+    }
+    var priceBasis by remember { mutableStateOf(initialPriceBasis) }
+    val initialRetailCount = remember(initial, initialCashierProduct) {
+        (initialCashierProduct?.unitsPerPack ?: initial?.unitsPerPack ?: 1).coerceAtLeast(1)
+    }
+    val initialRetailUnit = remember(initial, initialCashierProduct) {
+        (initialCashierProduct?.retailUnitName ?: initial?.retailUnitName).orEmpty().trim().ifBlank { "Strip" }
+    }
+    var retailUnitsPerPackText by remember {
+        mutableStateOf(if (initialRetailCount > 1) initialRetailCount.toString() else "")
+    }
+    var retailUnitName by remember { mutableStateOf(initialRetailUnit) }
+    var retailUnitEditedManually by remember {
+        mutableStateOf(initialRetailCount > 1)
+    }
+    var showRetailUnitMenu by remember { mutableStateOf(false) }
+    var conversionApplied by remember { mutableStateOf(false) }
     var stock by remember { mutableStateOf(initial?.stock?.toString() ?: "") }
     var minStock by remember { mutableStateOf(initial?.minStock?.toString() ?: "10") }
     var batchNumber by remember {
@@ -1640,13 +1694,21 @@ private fun MedicineFormDialog(
         return if (value % 1.0 == 0.0) value.toInt().toString() else value.toString()
     }
 
+    fun parseRetailUnitsPerPack(): Int {
+        return retailUnitsPerPackText.filter { it.isDigit() }.toIntOrNull()?.coerceIn(1, 5000) ?: 1
+    }
+
     fun resolveFinalBuyPriceAndMeta(savedMedicine: Medicine): Pair<Long, InvoicePbfDiscountMeta?> {
         val rawPrice = buyPrice.toLongOrNull() ?: 0L
         val pct = parseManualDiscountPercent()
         val resolvedName = MedicineMatcher.formatCleanDisplayName(savedMedicine.name)
-        return when (discountStatus) {
+        val retailCount = parseRetailUnitsPerPack()
+        val safeRetailUnit = retailUnitName.trim().ifBlank { "Strip" }.take(24)
+        val shouldConvertPack = isNew && conversionApplied && retailCount > 1
+
+        val (netBasePrice, hnaBaseForMeta) = when (discountStatus) {
             PbfDiscountStatus.DISCOUNTED -> {
-                val (finalPrice, hnaForMeta) = if (pct > 0.0 && rawPrice > 0L) {
+                if (pct > 0.0 && rawPrice > 0L) {
                     if (applyDiscountToBuyPrice) {
                         val net = (rawPrice * (1.0 - pct / 100.0)).roundToLong().coerceAtLeast(0L)
                         net to rawPrice
@@ -1659,39 +1721,68 @@ private fun MedicineFormDialog(
                 } else {
                     rawPrice to 0L
                 }
-                finalPrice to InvoicePbfDiscountMeta(
-                    medicineId = savedMedicine.id.takeIf { it.isNotBlank() },
-                    medicineName = resolvedName,
-                    hnaPerUnit = hnaForMeta,
-                    discountPercent = pct,
-                    supplierName = savedMedicine.supplierName,
-                    status = PbfDiscountStatus.DISCOUNTED
-                )
             }
-            PbfDiscountStatus.NO_DISCOUNT -> {
-                rawPrice to InvoicePbfDiscountMeta(
-                    medicineId = savedMedicine.id.takeIf { it.isNotBlank() },
-                    medicineName = resolvedName,
-                    hnaPerUnit = rawPrice,
-                    discountPercent = 0.0,
-                    supplierName = savedMedicine.supplierName,
-                    status = PbfDiscountStatus.NO_DISCOUNT
-                )
-            }
+            PbfDiscountStatus.NO_DISCOUNT -> rawPrice to rawPrice
+            PbfDiscountStatus.UNRECORDED -> rawPrice to 0L
+        }
+
+        val priceWithPpn = InvoiceIntelligenceHelper.applyPpnToUnitPrice(
+            baseUnitPrice = netBasePrice,
+            includePpn = priceBasis.addPpnToStoredPrice
+        )
+        val finalUnitPrice = if (shouldConvertPack && priceWithPpn > 0L) {
+            (priceWithPpn.toDouble() / retailCount.toDouble()).roundToLong().coerceAtLeast(0L)
+        } else {
+            priceWithPpn
+        }
+        val finalHnaForMeta = if (shouldConvertPack && hnaBaseForMeta > 0L) {
+            (hnaBaseForMeta.toDouble() / retailCount.toDouble()).roundToLong().coerceAtLeast(0L)
+        } else {
+            hnaBaseForMeta
+        }
+
+        val effectiveRetailCountForMeta = if (!shouldConvertPack && retailCount > 1) retailCount else 1
+        val meta = when (discountStatus) {
+            PbfDiscountStatus.DISCOUNTED -> InvoicePbfDiscountMeta(
+                medicineId = savedMedicine.id.takeIf { it.isNotBlank() },
+                medicineName = resolvedName,
+                hnaPerUnit = finalHnaForMeta,
+                discountPercent = pct,
+                supplierName = savedMedicine.supplierName,
+                status = PbfDiscountStatus.DISCOUNTED,
+                retailUnitsPerPack = effectiveRetailCountForMeta,
+                retailUnitName = safeRetailUnit,
+                updateDiscountMeta = true
+            )
+            PbfDiscountStatus.NO_DISCOUNT -> InvoicePbfDiscountMeta(
+                medicineId = savedMedicine.id.takeIf { it.isNotBlank() },
+                medicineName = resolvedName,
+                hnaPerUnit = finalUnitPrice,
+                discountPercent = 0.0,
+                supplierName = savedMedicine.supplierName,
+                status = PbfDiscountStatus.NO_DISCOUNT,
+                retailUnitsPerPack = effectiveRetailCountForMeta,
+                retailUnitName = safeRetailUnit,
+                updateDiscountMeta = true
+            )
             PbfDiscountStatus.UNRECORDED -> {
-                val clearMeta = if (initial != null && initialDiscountStatus != PbfDiscountStatus.UNRECORDED) {
+                val clearingExistingDiscount = initial != null && initialDiscountStatus != PbfDiscountStatus.UNRECORDED
+                if (clearingExistingDiscount || effectiveRetailCountForMeta > 1) {
                     InvoicePbfDiscountMeta(
                         medicineId = savedMedicine.id.takeIf { it.isNotBlank() },
                         medicineName = resolvedName,
                         hnaPerUnit = 0L,
                         discountPercent = 0.0,
                         supplierName = savedMedicine.supplierName,
-                        status = PbfDiscountStatus.UNRECORDED
+                        status = PbfDiscountStatus.UNRECORDED,
+                        retailUnitsPerPack = effectiveRetailCountForMeta,
+                        retailUnitName = safeRetailUnit,
+                        updateDiscountMeta = clearingExistingDiscount
                     )
                 } else null
-                rawPrice to clearMeta
             }
         }
+        return finalUnitPrice to meta
     }
 
     fun buildMedicineFromForm(): Pair<Medicine, InvoicePbfDiscountMeta?> {
@@ -1704,6 +1795,14 @@ private fun MedicineFormDialog(
             MedicineFormHelper.defaultAutoBatchCode()
         }
         val resolvedName = name.trim()
+        val rawStock = stock.toIntOrNull() ?: 0
+        val retailCount = parseRetailUnitsPerPack()
+        val safeRetailUnit = retailUnitName.trim().ifBlank { "Strip" }.take(24)
+        val shouldConvertPack = isNew && conversionApplied && retailCount > 1
+        val resolvedStock = if (shouldConvertPack) rawStock * retailCount else rawStock
+        val resolvedUnit = if (shouldConvertPack) safeRetailUnit else unit.trim().ifBlank { "Box" }
+        val resolvedUnitsPerPack = if (shouldConvertPack) 1 else retailCount
+
         val draft = Medicine(
             id = initial?.id ?: "",
             warehouseId = initial?.warehouseId ?: "",
@@ -1712,21 +1811,77 @@ private fun MedicineFormDialog(
             name = resolvedName,
             genericName = genericName.trim().ifBlank { resolvedName },
             category = category.trim().ifBlank { BatchFefoHelper.CATEGORY_TABLET_KAPSUL },
-            unit = unit.trim().ifBlank { "Box" },
+            unit = resolvedUnit,
             rackLocation = rackLocation.trim().ifBlank { "Rak A-01" },
             supplierName = supplierName.trim().ifBlank { "PBF Umum" },
             manufacturer = manufacturer.trim(),
             buyPrice = buyPrice.toLongOrNull() ?: 0L,
-            stock = stock.toIntOrNull() ?: 0,
+            stock = resolvedStock,
             minStock = minStock.toIntOrNull() ?: 10,
             batchNumber = resolvedBatch,
             expiryDateMillis = resolvedExpiry,
             batches = initial?.batches ?: emptyList(),
+            unitsPerPack = resolvedUnitsPerPack,
+            retailUnitName = safeRetailUnit,
+            includeTax11 = priceBasis.cashierIncludeTax11,
             updatedByUid = initial?.updatedByUid ?: "",
             createdAt = initial?.createdAt
         )
         val (finalBuyPrice, discountMeta) = resolveFinalBuyPriceAndMeta(draft)
-        return draft.copy(buyPrice = finalBuyPrice) to discountMeta
+        val baseMargin = initialCashierProduct?.marginPercent
+            ?: initial?.marginPercent?.takeIf { it > 0.0 }
+            ?: CashierCalculations.DEFAULT_MARGIN_PERCENT
+        val includeTaxForSell = priceBasis.cashierIncludeTax11
+        val taxOrPricingChanged = priceBasis != initialPriceBasis ||
+            resolvedUnitsPerPack != initialRetailCount ||
+            (resolvedUnitsPerPack > 1 && !safeRetailUnit.equals(initialRetailUnit, ignoreCase = true)) ||
+            (isNew && (priceBasis != ManualPriceBasis.NETTO || resolvedUnitsPerPack > 1))
+        val keepCustomSell = initialCashierProduct?.hasCustomSellPrice == true &&
+            priceBasis == initialPriceBasis
+        val computedSellPrice = if (keepCustomSell) {
+            initialCashierProduct?.sellPrice ?: 0L
+        } else if (finalBuyPrice > 0L) {
+            CashierCalculations.suggestSellPrice(
+                buyPrice = finalBuyPrice,
+                discountPercent = if (initialCashierProduct != null && priceBasis == initialPriceBasis) {
+                    initialCashierProduct.buyDiscountPercent
+                } else 0.0,
+                includeTax11 = includeTaxForSell,
+                marginPercent = baseMargin
+            )
+        } else {
+            initial?.sellPrice ?: 0L
+        }
+        val keepCustomRetail = initialCashierProduct?.hasCustomRetailPrice == true &&
+            resolvedUnitsPerPack == initialRetailCount &&
+            priceBasis == initialPriceBasis
+        val computedRetailPrice = if (keepCustomRetail) {
+            initialCashierProduct?.retailSellPrice ?: 0L
+        } else if (resolvedUnitsPerPack > 1 && computedSellPrice > 0L) {
+            CashierCalculations.suggestRetailPrice(computedSellPrice, resolvedUnitsPerPack)
+        } else {
+            0L
+        }
+        val resolvedPricingUpdatedAt = if (taxOrPricingChanged) {
+            System.currentTimeMillis()
+        } else {
+            initial?.pricingUpdatedAtMillis ?: 0L
+        }
+        return draft.copy(
+            buyPrice = finalBuyPrice,
+            sellPrice = computedSellPrice,
+            hasCustomSellPrice = keepCustomSell,
+            buyDiscountPercent = if (initialCashierProduct != null && priceBasis == initialPriceBasis) {
+                initialCashierProduct.buyDiscountPercent
+            } else 0.0,
+            includeTax11 = includeTaxForSell,
+            marginPercent = baseMargin,
+            unitsPerPack = resolvedUnitsPerPack,
+            retailUnitName = safeRetailUnit,
+            retailSellPrice = computedRetailPrice,
+            hasCustomRetailPrice = keepCustomRetail,
+            pricingUpdatedAtMillis = resolvedPricingUpdatedAt
+        ) to discountMeta
     }
 
     fun resetForNextEntry(savedMedicine: Medicine) {
@@ -1743,6 +1898,11 @@ private fun MedicineFormDialog(
         discountStatus = PbfDiscountStatus.UNRECORDED
         discountPercentText = ""
         applyDiscountToBuyPrice = true
+        priceBasis = ManualPriceBasis.NETTO
+        retailUnitsPerPackText = ""
+        retailUnitName = "Strip"
+        retailUnitEditedManually = false
+        conversionApplied = false
         stock = ""
         batchNumber = ""
         expDay = ""
@@ -2337,10 +2497,30 @@ private fun MedicineFormDialog(
                     }
                 }
 
-                // SECTION 2B: Buy price & PBF discount status (always visible for manual & edit parity)
-                IosGroupedSection(header = "Harga Beli & Diskon PBF") {
+                // SECTION 2B: Buy price, PPN basis & PBF discount status (Foto Faktur parity)
+                IosGroupedSection(header = "Harga Beli, PPN & Diskon PBF") {
                     val rawPriceForPreview = buyPrice.toLongOrNull() ?: 0L
                     val parsedPctForPreview = parseManualDiscountPercent()
+                    val stockQtyForPreview = stock.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                    val retailCountForPreview = parseRetailUnitsPerPack()
+                    val netUnitPreview = if (discountStatus == PbfDiscountStatus.DISCOUNTED &&
+                        parsedPctForPreview > 0.0 &&
+                        applyDiscountToBuyPrice &&
+                        rawPriceForPreview > 0L
+                    ) {
+                        (rawPriceForPreview * (1.0 - parsedPctForPreview / 100.0))
+                            .roundToLong()
+                            .coerceAtLeast(0L)
+                    } else {
+                        rawPriceForPreview
+                    }
+                    val finalUnitPreview = InvoiceIntelligenceHelper.applyPpnToUnitPrice(
+                        baseUnitPrice = netUnitPreview,
+                        includePpn = priceBasis.addPpnToStoredPrice
+                    )
+                    val safeRetailUnitPreview = retailUnitName.trim().ifBlank { "Strip" }
+                    val effectiveUnitLabel = unit.trim().ifBlank { "Box" }
+
                     OutlinedTextField(
                         value = buyPrice,
                         onValueChange = { buyPrice = it.filter { c -> c.isDigit() } },
@@ -2350,9 +2530,9 @@ private fun MedicineFormDialog(
                                     parsedPctForPreview > 0.0 &&
                                     applyDiscountToBuyPrice
                                 ) {
-                                    "Harga Beli / HNA (Rp)"
+                                    "Harga Beli / HNA per $effectiveUnitLabel (Rp)"
                                 } else {
-                                    "Harga Beli (Rp)"
+                                    "Harga Beli per $effectiveUnitLabel (Rp)"
                                 }
                             )
                         },
@@ -2369,6 +2549,57 @@ private fun MedicineFormDialog(
                             .fillMaxWidth()
                             .testTag("medicine_form_buy_price_input")
                     )
+
+                    // Dasar harga simpan (PPN 11%) — sama seperti Foto Faktur
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Dasar harga simpan ke gudang:",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            FlowRow(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                ManualPriceBasis.entries.forEach { basis ->
+                                    val isSelected = priceBasis == basis
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = { priceBasis = basis },
+                                        label = { Text(basis.label, maxLines = 1) },
+                                        leadingIcon = if (isSelected) {
+                                            {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.CheckCircle,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        } else null,
+                                        modifier = Modifier.testTag(basis.testTag)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = priceBasis.hint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (priceBasis == ManualPriceBasis.INCLUDED_PPN) {
+                                    ApotekStatusColors.Safe
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
+                    }
 
                     Text(
                         text = "Status Diskon dari PBF",
@@ -2493,11 +2724,8 @@ private fun MedicineFormDialog(
                                 }
                                 val pctLabel = formatPercentLabel(parsedPctForPreview)
                                 if (applyDiscountToBuyPrice) {
-                                    val netPreview = (rawPriceForPreview * (1.0 - parsedPctForPreview / 100.0))
-                                        .roundToLong()
-                                        .coerceAtLeast(0L)
                                     Text(
-                                        text = "Disimpan netto: ${Formatters.formatRupiah(netPreview)} (HNA ${Formatters.formatRupiah(rawPriceForPreview)} - $pctLabel%)",
+                                        text = "Disimpan netto: ${Formatters.formatRupiah(netUnitPreview)} (HNA ${Formatters.formatRupiah(rawPriceForPreview)} - $pctLabel%)",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Medium,
                                         color = ApotekStatusColors.Safe
@@ -2528,6 +2756,235 @@ private fun MedicineFormDialog(
                     } else if (discountStatus == PbfDiscountStatus.UNRECORDED) {
                         Text(
                             text = "Belum dipilih — tampil sebagai 'Diskon: Belum Tercatat' di stok gudang.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    // Live ringkasan modal + PPN + subtotal (sama seperti Foto Faktur)
+                    if (finalUnitPreview > 0L) {
+                        val summaryParts = buildList {
+                            if (discountStatus == PbfDiscountStatus.DISCOUNTED && parsedPctForPreview > 0.0) {
+                                add("HNA ${Formatters.formatRupiah(rawPriceForPreview)}")
+                                add("Disc ${formatPercentLabel(parsedPctForPreview)}%")
+                            }
+                            when (priceBasis) {
+                                ManualPriceBasis.INCLUDED_PPN -> add("Sudah ada PPN (+Laba 10%)")
+                                ManualPriceBasis.ADD_PPN_11 -> add("+PPN 11% (dasar ${Formatters.formatRupiah(netUnitPreview)})")
+                                ManualPriceBasis.NETTO -> add("Modal ${Formatters.formatRupiah(finalUnitPreview)}")
+                            }
+                            if (stockQtyForPreview > 0) {
+                                add("Total ${Formatters.formatRupiah(finalUnitPreview * stockQtyForPreview.toLong())}")
+                            }
+                        }.joinToString(" • ")
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = when (priceBasis) {
+                                ManualPriceBasis.INCLUDED_PPN -> ApotekStatusColors.SafeBg
+                                ManualPriceBasis.ADD_PPN_11 -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                ManualPriceBasis.NETTO -> MaterialTheme.colorScheme.surfaceContainerLow
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("manual_price_summary_banner")
+                        ) {
+                            Text(
+                                text = summaryParts,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = when (priceBasis) {
+                                    ManualPriceBasis.INCLUDED_PPN -> ApotekStatusColors.Safe
+                                    ManualPriceBasis.ADD_PPN_11 -> MaterialTheme.colorScheme.primary
+                                    ManualPriceBasis.NETTO -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
+
+                // SECTION 2C: Eceran & Konversi Kemasan (sama seperti Foto Faktur)
+                IosGroupedSection(header = "Eceran & Konversi Kemasan") {
+                    val retailCount = parseRetailUnitsPerPack()
+                    val safeRetailUnit = retailUnitName.trim().ifBlank { "Strip" }
+                    val effectiveUnit = unit.trim().ifBlank { "Box" }
+                    val rawPrice = buyPrice.toLongOrNull() ?: 0L
+                    val pct = parseManualDiscountPercent()
+                    val netBase = if (discountStatus == PbfDiscountStatus.DISCOUNTED &&
+                        pct > 0.0 && applyDiscountToBuyPrice && rawPrice > 0L
+                    ) {
+                        (rawPrice * (1.0 - pct / 100.0)).roundToLong().coerceAtLeast(0L)
+                    } else rawPrice
+                    val modalWithPpn = InvoiceIntelligenceHelper.applyPpnToUnitPrice(
+                        baseUnitPrice = netBase,
+                        includePpn = priceBasis.addPpnToStoredPrice
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = retailUnitsPerPackText,
+                            onValueChange = { raw ->
+                                val digits = raw.filter { it.isDigit() }.take(4)
+                                retailUnitsPerPackText = digits
+                                val parsed = digits.toIntOrNull() ?: 1
+                                if (parsed <= 1) {
+                                    conversionApplied = false
+                                }
+                            },
+                            label = { Text("Isi Eceran/$effectiveUnit") },
+                            placeholder = { Text("Cth: 10") },
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Number,
+                                imeAction = ImeAction.Next
+                            ),
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(0.95f)
+                                .testTag("medicine_form_retail_count_input")
+                        )
+                        Box(modifier = Modifier.weight(1.05f)) {
+                            OutlinedTextField(
+                                value = if (retailCount > 1 || retailUnitEditedManually) retailUnitName else "",
+                                onValueChange = { raw ->
+                                    retailUnitEditedManually = raw.isNotBlank()
+                                    retailUnitName = raw.take(24)
+                                },
+                                label = { Text("Satuan Eceran") },
+                                placeholder = { Text("Strip / Lembar") },
+                                singleLine = true,
+                                trailingIcon = {
+                                    IconButton(
+                                        onClick = { showRetailUnitMenu = true },
+                                        modifier = Modifier.testTag("medicine_form_retail_unit_picker")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ArrowDropDown,
+                                            contentDescription = "Pilih satuan eceran"
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("medicine_form_retail_unit_input")
+                            )
+                            DropdownMenu(
+                                expanded = showRetailUnitMenu,
+                                onDismissRequest = { showRetailUnitMenu = false }
+                            ) {
+                                MedicineFormHelper.RETAIL_UNIT_CHOICES.forEach { presetUnit ->
+                                    DropdownMenuItem(
+                                        text = { Text(presetUnit) },
+                                        onClick = {
+                                            retailUnitEditedManually = true
+                                            retailUnitName = presetUnit
+                                            showRetailUnitMenu = false
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (retailCount > 1) {
+                        val estimatedPackSell = if (modalWithPpn > 0L) {
+                            val includeTax = priceBasis.cashierIncludeTax11
+                            val marginPct = if (includeTax) {
+                                initialCashierProduct?.marginPercent ?: CashierCalculations.DEFAULT_MARGIN_PERCENT
+                            } else {
+                                CashierCalculations.DEFAULT_MARGIN_PERCENT
+                            }
+                            CashierCalculations.suggestSellPrice(
+                                buyPrice = modalWithPpn,
+                                discountPercent = 0.0,
+                                includeTax11 = includeTax,
+                                marginPercent = marginPct
+                            )
+                        } else 0L
+                        val estimatedRetailSell = if (estimatedPackSell > 0L) {
+                            CashierCalculations.suggestRetailPrice(estimatedPackSell, retailCount)
+                        } else 0L
+
+                        if (!conversionApplied) {
+                            val previewText = if (estimatedRetailSell > 0L) {
+                                "Kasir otomatis: 1 $effectiveUnit = $retailCount $safeRetailUnit (≈ ${Formatters.formatRupiah(estimatedRetailSell)}/$safeRetailUnit)"
+                            } else {
+                                "Kasir otomatis: 1 $effectiveUnit = $retailCount $safeRetailUnit"
+                            }
+                            Text(
+                                text = previewText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.testTag("medicine_form_retail_preview")
+                            )
+                        }
+
+                        if (isNew) {
+                            val packQty = stock.toIntOrNull()?.coerceAtLeast(0) ?: 0
+                            val convertedQty = packQty * retailCount
+                            val convertedUnitModal = if (modalWithPpn > 0L) {
+                                (modalWithPpn.toDouble() / retailCount.toDouble()).roundToLong().coerceAtLeast(0L)
+                            } else 0L
+                            Surface(
+                                onClick = { conversionApplied = !conversionApplied },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (conversionApplied) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceContainerHigh
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("medicine_form_pack_convert_toggle")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    val labelText = if (conversionApplied) {
+                                        val modalNote = if (convertedUnitModal > 0L) {
+                                            " (${Formatters.formatRupiah(convertedUnitModal)}/$safeRetailUnit)"
+                                        } else ""
+                                        "Konversi aktif: $packQty $effectiveUnit -> +$convertedQty $safeRetailUnit$modalNote"
+                                    } else {
+                                        "Ubah stok gudang langsung ke $safeRetailUnit? ($packQty $effectiveUnit × $retailCount)"
+                                    }
+                                    Text(
+                                        text = labelText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (conversionApplied) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = if (conversionApplied) "Pakai $effectiveUnit" else "Konversi",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                        }
+                    } else if (retailUnitEditedManually) {
+                        Text(
+                            text = "Isi jumlah eceran (> 1) agar satuan \"$safeRetailUnit\" aktif di kasir.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = ApotekStatusColors.Warning
+                        )
+                    } else {
+                        Text(
+                            text = "Opsional: isi jika 1 $effectiveUnit bisa dijual eceran di Kasir (contoh: 1 Box = 10 Strip).",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

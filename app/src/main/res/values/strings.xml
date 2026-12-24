@@ -15,4 +15,23 @@
     <string name="cashier_printer_bluetooth">Printer Bluetooth</string>
     <string name="cashier_print_receipt">Cetak Struk</string>
     <string name="cashier_choose_printer">Pilih Printer</string>
+    <string name="apk_menu_title">Bagikan &amp; Download APK</string>
+    <string name="apk_menu_subtitle">Pilih cara mengirim atau menyimpan file instalasi ApotekKu</string>
+    <string name="apk_menu_download_title">Download APK Langsung</string>
+    <string name="apk_menu_download_desc">Simpan file APK langsung ke folder Unduhan perangkat ini tanpa izin tambahan.</string>
+    <string name="apk_menu_download_action">Download ke Perangkat</string>
+    <string name="apk_menu_downloading">Menyimpan APK...</string>
+    <string name="apk_menu_download_success_title">APK Berhasil Disimpan</string>
+    <string name="apk_menu_download_success_desc">Tersimpan di folder Unduhan sebagai %1$s</string>
+    <string name="apk_menu_open_downloads">Buka Folder Unduhan</string>
+    <string name="apk_menu_share_title">Bagikan via Aplikasi</string>
+    <string name="apk_menu_share_desc">Kirim langsung lewat WhatsApp, Bluetooth, Nearby Share, atau Telegram.</string>
+    <string name="apk_menu_share_action">Bagikan ke Perangkat Lain</string>
+    <string name="apk_menu_sharing">Menyiapkan APK...</string>
+    <string name="apk_menu_note_install">Setelah tersimpan, buka file APK dari folder Unduhan lalu izinkan instalasi dari sumber ini jika diminta.</string>
+    <string name="apk_menu_close">Tutup</string>
+    <string name="apk_error_read_source">File APK aplikasi tidak tersedia.</string>
+    <string name="apk_error_save_downloads">Gagal menyimpan APK ke folder Unduhan.</string>
+    <string name="apk_error_open_downloads">Tidak dapat membuka folder Unduhan di perangkat ini.</string>
+    <string name="apk_error_share_failed">Gagal membagikan file APK.</string>
 </resources>

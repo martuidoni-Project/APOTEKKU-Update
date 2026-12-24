@@ -3,7 +3,10 @@ package com.example.ui.screens
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
 import android.util.Log
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -47,10 +50,13 @@ import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
 import com.example.R
+import com.example.ui.components.ApkDownloadUiState
+import com.example.ui.components.ApkShareDownloadSheet
 import com.example.ui.components.IosGroupedCardShape
 import com.example.ui.components.IosPillShape
 import com.example.ui.components.WarehouseBadge
 import com.example.ui.theme.ApotekStatusColors
+import com.example.util.ApkFileInfo
 import com.example.util.ApkShareHelper
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -61,6 +67,7 @@ import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.auth.auth
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
@@ -193,7 +200,41 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
     var checkingAutoSignIn by remember { mutableStateOf(true) }
     var isSigningIn by remember { mutableStateOf(false) }
     var isSharingApk by remember { mutableStateOf(false) }
+    var showApkMenuSheet by remember { mutableStateOf(false) }
+    var apkInfo by remember { mutableStateOf<ApkFileInfo?>(null) }
+    var apkDownloadState by remember { mutableStateOf<ApkDownloadUiState>(ApkDownloadUiState.Idle) }
+    var apkShareError by remember { mutableStateOf<String?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    val saveApkFallbackLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument(ApkShareHelper.APK_MIME_TYPE)
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        apkDownloadState = ApkDownloadUiState.Downloading(
+            copiedBytes = 0L,
+            totalBytes = apkInfo?.sizeBytes ?: 0L
+        )
+        scope.launch {
+            val res = ApkShareHelper.copyApkToUri(context, uri) { copied, total ->
+                apkDownloadState = ApkDownloadUiState.Downloading(copied, total)
+            }
+            res.onSuccess { saved ->
+                apkDownloadState = ApkDownloadUiState.Saved(saved)
+            }.onFailure { err ->
+                apkDownloadState = ApkDownloadUiState.Error(
+                    err.localizedMessage ?: context.getString(R.string.apk_error_save_downloads)
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(showApkMenuSheet) {
+        if (showApkMenuSheet && apkInfo == null) {
+            apkInfo = withContext(Dispatchers.IO) {
+                ApkShareHelper.getCurrentApkInfo(context).getOrNull()
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         attemptAutoSignIn(
@@ -325,17 +366,13 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
 
                 OutlinedButton(
                     onClick = {
-                        if (isSharingApk) return@OutlinedButton
-                        isSharingApk = true
-                        scope.launch {
-                            val res = ApkShareHelper.prepareAndShareApk(context)
-                            res.onFailure { err ->
-                                errorMessage = err.localizedMessage ?: "Gagal membagikan file APK."
-                            }
-                            isSharingApk = false
+                        errorMessage = null
+                        apkShareError = null
+                        if (apkDownloadState is ApkDownloadUiState.Error) {
+                            apkDownloadState = ApkDownloadUiState.Idle
                         }
+                        showApkMenuSheet = true
                     },
-                    enabled = !isSharingApk,
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(48.dp)
@@ -348,9 +385,69 @@ fun AuthScreen(onAuthSuccess: () -> Unit) {
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(8.dp))
-                    Text(if (isSharingApk) "Menyiapkan APK..." else "Bagikan APK ke Perangkat Lain")
+                    Text("Bagikan APK ke Perangkat Lain")
                 }
             }
         }
+    }
+
+    if (showApkMenuSheet) {
+        ApkShareDownloadSheet(
+            apkInfo = apkInfo,
+            downloadState = apkDownloadState,
+            isSharingApk = isSharingApk,
+            shareErrorMessage = apkShareError,
+            onDownloadApk = {
+                if (apkDownloadState is ApkDownloadUiState.Downloading) return@ApkShareDownloadSheet
+                apkShareError = null
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    apkDownloadState = ApkDownloadUiState.Downloading(
+                        copiedBytes = 0L,
+                        totalBytes = apkInfo?.sizeBytes ?: 0L
+                    )
+                    scope.launch {
+                        val res = ApkShareHelper.saveApkToDownloads(context) { copied, total ->
+                            apkDownloadState = ApkDownloadUiState.Downloading(copied, total)
+                        }
+                        res.onSuccess { saved ->
+                            apkDownloadState = ApkDownloadUiState.Saved(saved)
+                        }.onFailure { err ->
+                            apkDownloadState = ApkDownloadUiState.Error(
+                                err.localizedMessage
+                                    ?: context.getString(R.string.apk_error_save_downloads)
+                            )
+                        }
+                    }
+                } else {
+                    saveApkFallbackLauncher.launch(
+                        apkInfo?.fileName ?: ApkShareHelper.getSafeApkFileName()
+                    )
+                }
+            },
+            onShareApk = {
+                if (isSharingApk) return@ApkShareDownloadSheet
+                apkShareError = null
+                isSharingApk = true
+                scope.launch {
+                    val res = ApkShareHelper.prepareAndShareApk(context)
+                    res.onFailure { err ->
+                        apkShareError = err.localizedMessage
+                            ?: context.getString(R.string.apk_error_share_failed)
+                    }
+                    isSharingApk = false
+                }
+            },
+            onOpenDownloads = {
+                val opened = ApkShareHelper.openDownloadsFolder(context)
+                if (!opened) {
+                    apkShareError = context.getString(R.string.apk_error_open_downloads)
+                }
+            },
+            onDismiss = {
+                if (apkDownloadState !is ApkDownloadUiState.Downloading) {
+                    showApkMenuSheet = false
+                }
+            }
+        )
     }
 }
