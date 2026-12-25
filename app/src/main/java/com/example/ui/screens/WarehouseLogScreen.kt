@@ -96,6 +96,12 @@ fun WarehouseLogScreen(
     batchExpiryItems: List<BatchExpiryItem> = emptyList(),
     invoiceArchives: List<InvoiceArchiveRecord> = emptyList(),
     priceComparisons: List<PbfPriceComparisonRow> = emptyList(),
+    hasMoreMovements: Boolean = false,
+    isLoadingMoreMovements: Boolean = false,
+    onLoadMoreMovements: () -> Unit = {},
+    hasMoreInvoices: Boolean = false,
+    isLoadingMoreInvoices: Boolean = false,
+    onLoadMoreInvoices: () -> Unit = {},
     onShowMessage: (String) -> Unit = {}
 ) {
     var filter by remember { mutableStateOf(MovementFilter.ALL) }
@@ -484,6 +490,34 @@ fun WarehouseLogScreen(
             }
         }
 
+        if (hasMoreMovements) {
+            item(key = "load_more_movements", contentType = "load_more_button") {
+                OutlinedButton(
+                    onClick = onLoadMoreMovements,
+                    enabled = !isLoadingMoreMovements,
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("load_more_movements_button")
+                ) {
+                    if (isLoadingMoreMovements) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text("Memuat mutasi lama...")
+                    } else {
+                        Text(
+                            text = "Muat Mutasi Lebih Lama",
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+            }
+        }
+
         item { Spacer(Modifier.height(16.dp)) }
         }
         ScrollToTopButton(
@@ -618,6 +652,9 @@ fun WarehouseLogScreen(
             invoices = invoiceArchives,
             priceComparisons = priceComparisons,
             initialShowPriceCompare = false,
+            hasMoreInvoices = hasMoreInvoices,
+            isLoadingMoreInvoices = isLoadingMoreInvoices,
+            onLoadMoreInvoices = onLoadMoreInvoices,
             onDismiss = { showArchiveSheet = false }
         )
     }

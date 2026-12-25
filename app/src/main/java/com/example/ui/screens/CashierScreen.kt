@@ -156,7 +156,15 @@ fun CashierScreen(
         )
         autoPrintIsError = false
         autoPrintMessage = "Mengirim struk ke ${printerConfig.name.ifBlank { "printer" }}..."
-        BluetoothPrinterManager.printBytes(context, printerConfig.address, bytes)
+        BluetoothPrinterManager.printBytes(
+            context = context,
+            printerAddress = printerConfig.address,
+            bytes = bytes,
+            onReconnecting = { attempt, maxAttempts ->
+                autoPrintIsError = false
+                autoPrintMessage = "Koneksi printer terputus, mencoba ulang ($attempt/$maxAttempts)..."
+            }
+        )
             .onSuccess {
                 autoPrintIsError = false
                 autoPrintMessage = "Struk otomatis tercetak di ${printerConfig.name.ifBlank { "printer" }}."

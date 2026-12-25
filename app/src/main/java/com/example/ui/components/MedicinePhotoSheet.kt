@@ -267,8 +267,9 @@ fun MedicinePhotoSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         scanState.primaryPreview?.let { bmp ->
+                            val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
                             Image(
-                                bitmap = bmp.asImageBitmap(),
+                                bitmap = imageBitmap,
                                 contentDescription = "Pratinjau foto kemasan",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -278,8 +279,9 @@ fun MedicinePhotoSheet(
                             )
                         }
                         scanState.secondaryPreview?.let { bmp ->
+                            val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
                             Image(
-                                bitmap = bmp.asImageBitmap(),
+                                bitmap = imageBitmap,
                                 contentDescription = "Pratinjau foto sisi batch",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -318,8 +320,9 @@ fun MedicinePhotoSheet(
 
                 is PackageScanUiState.Error -> {
                     scanState.primaryPreview?.let { bmp ->
+                        val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
                         Image(
-                            bitmap = bmp.asImageBitmap(),
+                            bitmap = imageBitmap,
                             contentDescription = "Foto kemasan",
                             contentScale = ContentScale.Crop,
                             modifier = Modifier
@@ -382,8 +385,9 @@ fun MedicinePhotoSheet(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         info.primaryPreviewBitmap?.let { bmp ->
+                            val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
                             Image(
-                                bitmap = bmp.asImageBitmap(),
+                                bitmap = imageBitmap,
                                 contentDescription = "Foto kemasan utama",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -393,8 +397,9 @@ fun MedicinePhotoSheet(
                             )
                         }
                         info.secondaryPreviewBitmap?.let { bmp ->
+                            val imageBitmap = remember(bmp) { bmp.asImageBitmap() }
                             Image(
-                                bitmap = bmp.asImageBitmap(),
+                                bitmap = imageBitmap,
                                 contentDescription = "Foto sisi batch dan ED",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier

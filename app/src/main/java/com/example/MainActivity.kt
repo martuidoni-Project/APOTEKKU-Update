@@ -935,6 +935,12 @@ private fun WarehouseAppShell(
                                     batchExpiryItems = uiState.batchExpiryItems,
                                     invoiceArchives = uiState.invoiceArchives,
                                     priceComparisons = uiState.pbfPriceComparisons,
+                                    hasMoreMovements = uiState.hasMoreMovements,
+                                    isLoadingMoreMovements = uiState.isLoadingMoreMovements,
+                                    onLoadMoreMovements = viewModel::loadMoreMovements,
+                                    hasMoreInvoices = uiState.hasMoreInvoices,
+                                    isLoadingMoreInvoices = uiState.isLoadingMoreInvoices,
+                                    onLoadMoreInvoices = viewModel::loadMoreInvoices,
                                     onShowMessage = viewModel::showMessage
                                 )
                             }

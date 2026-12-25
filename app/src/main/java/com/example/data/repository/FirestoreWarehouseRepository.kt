@@ -22,9 +22,11 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.firestoreSettings
 import com.google.firebase.firestore.persistentCacheSettings
@@ -41,14 +43,13 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
-import kotlin.math.abs
 
 private const val TAG = "WarehouseRepo"
 private const val CACHE_SIZE_20MB = 20L * 1024L * 1024L
-private const val MOVEMENT_QUERY_LIMIT = 150L
-private const val INVOICE_QUERY_LIMIT = 100L
-private const val REVERSE_TS_ANCHOR = 9_999_999_999_999L
-private val SAFE_ID_REGEX = Regex("[^a-zA-Z0-9_\\-]")
+const val MOVEMENT_QUERY_LIMIT = 150L
+const val MOVEMENT_QUERY_MAX_LIMIT = 1050L
+const val INVOICE_QUERY_LIMIT = 100L
+const val INVOICE_QUERY_MAX_LIMIT = 600L
 
 enum class MovementCleanupMode {
     KEEP_LATEST_50,
@@ -81,22 +82,14 @@ class FirestoreWarehouseRepository(
             ?: throw IllegalStateException("Silakan masuk dengan akun Google terlebih dahulu.")
     }
 
-    private fun sanitizeMemberUids(memberUids: List<String>, uid: String): List<String> {
-        return (memberUids + uid)
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .distinct()
-            .take(20)
-    }
+    private fun sanitizeMemberUids(memberUids: List<String>, uid: String): List<String> =
+        FirestoreWarehouseMappers.sanitizeMemberUids(memberUids, uid)
 
-    private fun sanitizeId(raw: String, maxLen: Int = 64): String {
-        val cleaned = raw.trim().replace(SAFE_ID_REGEX, "")
-        return cleaned.take(maxLen).ifBlank { "id_${System.currentTimeMillis()}" }
-    }
+    private fun sanitizeId(raw: String, maxLen: Int = 64): String =
+        FirestoreWarehouseMappers.sanitizeId(raw, maxLen)
 
-    private fun safeName(raw: String?, fallback: String = "Petugas Gudang"): String {
-        return raw?.trim().orEmpty().ifBlank { fallback }.take(80)
-    }
+    private fun safeName(raw: String?, fallback: String = "Petugas Gudang"): String =
+        FirestoreWarehouseMappers.safeName(raw, fallback)
 
     fun observeUserConfig(uid: String): Flow<UserConfig?> = flow {
         val activeUid = requireUserId()
@@ -172,13 +165,21 @@ class FirestoreWarehouseRepository(
         )
     }
 
-    fun observeStockMovements(warehouseId: String, uid: String): Flow<List<StockMovement>> = flow {
+    fun observeStockMovements(
+        warehouseId: String,
+        uid: String,
+        limit: Long = MOVEMENT_QUERY_LIMIT
+    ): Flow<List<StockMovement>> = flow {
         val activeUid = requireUserId()
         check(activeUid == uid) { "Sesi akun berubah." }
+        val safeLimit = limit.coerceIn(1L, MOVEMENT_QUERY_MAX_LIMIT)
         val colRef = db.collection("warehouses").document(warehouseId).collection("stock_movements")
         emitAll(
+            // Dokumen menggunakan ID reverse-timestamp (0_<reverseTs>_<suffix>) sehingga urutan
+            // documentId ASC selalu mengambil riwayat paling baru terlebih dahulu tanpa composite index.
             colRef.whereArrayContains("memberUids", uid)
-                .limit(MOVEMENT_QUERY_LIMIT)
+                .orderBy(FieldPath.documentId(), Query.Direction.ASCENDING)
+                .limit(safeLimit)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(StockMovement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -199,13 +200,20 @@ class FirestoreWarehouseRepository(
         )
     }
 
-    fun observeInvoices(warehouseId: String, uid: String): Flow<List<InvoiceArchiveRecord>> = flow {
+    fun observeInvoices(
+        warehouseId: String,
+        uid: String,
+        limit: Long = INVOICE_QUERY_LIMIT
+    ): Flow<List<InvoiceArchiveRecord>> = flow {
         val activeUid = requireUserId()
         check(activeUid == uid) { "Sesi akun berubah." }
+        val safeLimit = limit.coerceIn(1L, INVOICE_QUERY_MAX_LIMIT)
         val colRef = db.collection("warehouses").document(warehouseId).collection("invoices")
         emitAll(
+            // Dokumen menggunakan ID reverse-timestamp agar limit selalu mengambil faktur terbaru.
             colRef.whereArrayContains("memberUids", uid)
-                .limit(INVOICE_QUERY_LIMIT)
+                .orderBy(FieldPath.documentId(), Query.Direction.ASCENDING)
+                .limit(safeLimit)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(InvoiceArchiveRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -357,196 +365,8 @@ class FirestoreWarehouseRepository(
         if (!existingSnap.isEmpty) return
 
         val movCol = db.collection("warehouses").document(warehouseId).collection("stock_movements")
-        val now = System.currentTimeMillis()
-        fun daysFromNow(days: Long): Long = now + TimeUnit.DAYS.toMillis(days)
         val safeMembers = sanitizeMemberUids(memberUids, uid)
-
-        val starterMedicines = listOf(
-            Medicine(
-                barcode = "8992761001011",
-                name = "Paracetamol 500mg",
-                genericName = "Acetaminophen",
-                category = "Tablet/Kapsul",
-                unit = "Box",
-                rackLocation = "Rak A-01",
-                buyPrice = 28_000L,
-                stock = 48,
-                minStock = 15,
-                batchNumber = "PCM-2604A",
-                supplierName = "PT Kimia Farma Trading",
-                manufacturer = "PT Kimia Farma",
-                expiryDateMillis = daysFromNow(140),
-                batches = listOf(
-                    MedicineBatch("PCM-2604A", daysFromNow(140), 18),
-                    MedicineBatch("PCM-2610B", daysFromNow(420), 30)
-                )
-            ),
-            Medicine(
-                barcode = "8993053002028",
-                name = "Amoxicillin 500mg",
-                genericName = "Amoxicillin Trihydrate",
-                category = "Tablet/Kapsul",
-                unit = "Box",
-                rackLocation = "Rak B-03",
-                buyPrice = 52_000L,
-                stock = 6,
-                minStock = 15,
-                batchNumber = "AMX-2601B",
-                supplierName = "PT Enseval Putera",
-                manufacturer = "PT Hexpharm Jaya",
-                expiryDateMillis = daysFromNow(240)
-            ),
-            Medicine(
-                barcode = "8991102003035",
-                name = "Enervon-C Tablet",
-                genericName = "Vitamin C + B Complex",
-                category = "Tablet/Kapsul",
-                unit = "Box",
-                rackLocation = "Rak C-02",
-                buyPrice = 42_000L,
-                stock = 35,
-                minStock = 10,
-                batchNumber = "EVC-2608C",
-                supplierName = "PT Anugerah Argon",
-                manufacturer = "PT Darya-Varia",
-                expiryDateMillis = daysFromNow(410)
-            ),
-            Medicine(
-                barcode = "8994096004042",
-                name = "OBH Combi Batuk 100ml",
-                genericName = "Succus Liquiritiae",
-                category = "Sirup",
-                unit = "Botol",
-                rackLocation = "Rak D-04",
-                buyPrice = 14_000L,
-                stock = 14,
-                minStock = 8,
-                batchNumber = "OBH-2511D",
-                supplierName = "PT Combiphar Dist",
-                manufacturer = "PT Combiphar",
-                expiryDateMillis = daysFromNow(18)
-            ),
-            Medicine(
-                barcode = "8992858005059",
-                name = "Promag Tablet",
-                genericName = "Hydrotalcite + Mg(OH)2",
-                category = "Tablet/Kapsul",
-                unit = "Box",
-                rackLocation = "Rak C-01",
-                buyPrice = 24_000L,
-                stock = 40,
-                minStock = 12,
-                batchNumber = "PMG-2607A",
-                supplierName = "PT Enseval Putera",
-                manufacturer = "PT Kalbe Farma",
-                expiryDateMillis = daysFromNow(320)
-            ),
-            Medicine(
-                barcode = "8999999006066",
-                name = "Amoxicillin Dry Syrup 60ml",
-                genericName = "Amoxicillin 125mg/5ml",
-                category = "Sirup",
-                unit = "Botol",
-                rackLocation = "Rak E-02",
-                buyPrice = 12_500L,
-                stock = 19,
-                minStock = 8,
-                batchNumber = "AMS-2602F",
-                supplierName = "PT Anugerah Argon",
-                manufacturer = "PT Kimia Farma",
-                expiryDateMillis = daysFromNow(62)
-            ),
-            Medicine(
-                barcode = "8993176007073",
-                name = "Omeprazole 20mg",
-                genericName = "Omeprazole",
-                category = "Tablet/Kapsul",
-                unit = "Box",
-                rackLocation = "Rak A-05",
-                buyPrice = 34_000L,
-                stock = 4,
-                minStock = 10,
-                batchNumber = "OMP-2603K",
-                supplierName = "PT Anugerah Argon",
-                manufacturer = "PT Dexa Medica",
-                expiryDateMillis = daysFromNow(280)
-            ),
-            Medicine(
-                barcode = "8995022008080",
-                name = "Cetirizine 10mg",
-                genericName = "Cetirizine HCl",
-                category = "Tablet/Kapsul",
-                unit = "Box",
-                rackLocation = "Rak A-06",
-                buyPrice = 19_000L,
-                stock = 28,
-                minStock = 10,
-                batchNumber = "CTZ-2605H",
-                supplierName = "PT Kimia Farma Trading",
-                manufacturer = "PT Phapros Tbk",
-                expiryDateMillis = daysFromNow(390)
-            ),
-            Medicine(
-                barcode = "8992745009097",
-                name = "Sangobion Kapsul",
-                genericName = "Ferrous Gluconate + Vit",
-                category = "Tablet/Kapsul",
-                unit = "Box",
-                rackLocation = "Rak C-04",
-                buyPrice = 45_000L,
-                stock = 22,
-                minStock = 8,
-                batchNumber = "SGB-2606M",
-                supplierName = "PT Enseval Putera",
-                manufacturer = "PT Merck Tbk",
-                expiryDateMillis = daysFromNow(450)
-            ),
-            Medicine(
-                barcode = "8991906010109",
-                name = "Antasida Doen Syrup 60ml",
-                genericName = "Al(OH)3 + Mg(OH)2",
-                category = "Sirup",
-                unit = "Botol",
-                rackLocation = "Rak F-01",
-                buyPrice = 5_500L,
-                stock = 8,
-                minStock = 5,
-                batchNumber = "ANT-2412Z",
-                supplierName = "PT Kimia Farma Trading",
-                manufacturer = "PT Indofarma",
-                expiryDateMillis = daysFromNow(-10)
-            ),
-            Medicine(
-                barcode = "8998866011111",
-                name = "Sanmol Forte 650mg",
-                genericName = "Paracetamol 650mg",
-                category = "Tablet/Kapsul",
-                unit = "Box",
-                rackLocation = "Rak C-03",
-                buyPrice = 31_000L,
-                stock = 32,
-                minStock = 10,
-                batchNumber = "SNM-2609P",
-                supplierName = "PT Bina San Prima",
-                manufacturer = "PT Sanbe Farma",
-                expiryDateMillis = daysFromNow(310)
-            ),
-            Medicine(
-                barcode = "8997014012123",
-                name = "Cefadroxil 500mg",
-                genericName = "Cefadroxil Monohydrate",
-                category = "Tablet/Kapsul",
-                unit = "Box",
-                rackLocation = "Rak B-07",
-                buyPrice = 64_000L,
-                stock = 9,
-                minStock = 10,
-                batchNumber = "CFD-2604W",
-                supplierName = "PT Anugerah Argon",
-                manufacturer = "PT Hexpharm Jaya",
-                expiryDateMillis = daysFromNow(270)
-            )
-        )
+        val starterMedicines = FirestoreWarehouseMappers.buildStarterMedicines()
 
         val batch = db.batch()
         val seededDocIds = ArrayList<String>(starterMedicines.size)
@@ -1344,16 +1164,7 @@ class FirestoreWarehouseRepository(
             ).ifBlank { "Supplier Faktur" }.take(100)
             val movementReason = "Faktur $cleanInv • $cleanSupplier".take(160)
 
-            val resolvedItems = validItems.map { item ->
-                val resolvedId = when {
-                    item.forceCreateNew -> null
-                    item.matchedMedicineId != null -> item.matchedMedicineId.takeIf { id ->
-                        currentCatalog.any { it.id == id }
-                    }
-                    else -> MedicineMatcher.findBestMatch(item.name, item.manufacturer, currentCatalog)?.id
-                }
-                item.copy(matchedMedicineId = resolvedId)
-            }
+            val resolvedItems = FirestoreWarehouseMappers.resolveInvoiceIntakeItems(validItems, currentCatalog)
 
             val processedCount = db.runTransaction { tx ->
                 // Read all distinct matched docs BEFORE any write in Firestore transaction
@@ -1686,19 +1497,16 @@ class FirestoreWarehouseRepository(
                     val invRef = invCol.document(generateOrderedMovementId())
                     tx.set(
                         invRef,
-                        mapOf(
-                            "warehouseId" to warehouseId,
-                            "memberUids" to safeMembers,
-                            "invoiceNumber" to cleanInv,
-                            "supplierName" to cleanSupplier,
-                            "totalItems" to archivedLines.size,
-                            "totalUnits" to totalArchiveUnits.coerceIn(1, 10_000_000),
-                            "totalAmount" to totalArchiveAmount.coerceIn(0L, 1_000_000_000_000L),
-                            "items" to archivedLines,
-                            "actorUid" to activeUid,
-                            "actorName" to safeName(actorName),
-                            "createdAt" to FieldValue.serverTimestamp(),
-                            "updatedAt" to FieldValue.serverTimestamp()
+                        FirestoreWarehouseMappers.buildInvoiceArchiveMap(
+                            warehouseId = warehouseId,
+                            memberUids = safeMembers,
+                            invoiceNumber = cleanInv,
+                            supplierName = cleanSupplier,
+                            archivedLines = archivedLines,
+                            totalArchiveUnits = totalArchiveUnits,
+                            totalArchiveAmount = totalArchiveAmount,
+                            actorUid = activeUid,
+                            actorName = actorName
                         )
                     )
                 }
@@ -1721,117 +1529,16 @@ class FirestoreWarehouseRepository(
         note: String,
         actorUid: String,
         actorName: String
-    ): Result<Int> {
-        val colPath = "warehouses/$warehouseId/medicines"
-        return try {
-            val activeUid = requireUserId()
-            check(activeUid == actorUid) { "Sesi akun berubah." }
-            val safeMembers = sanitizeMemberUids(memberUids, activeUid)
-            val distinctEntries = entries.associateBy { it.medicineId }.values.toList().take(150)
-            if (distinctEntries.isEmpty()) return Result.success(0)
-
-            val medCol = db.collection("warehouses").document(warehouseId).collection("medicines")
-            val movCol = db.collection("warehouses").document(warehouseId).collection("stock_movements")
-            val cleanNote = note.trim().ifBlank { "Stock Opname Rak" }
-
-            val adjustedCount = db.runTransaction { tx ->
-                // Read ALL target medicines BEFORE any writes
-                val liveMedicines = LinkedHashMap<String, Medicine>(distinctEntries.size)
-                for (entry in distinctEntries) {
-                    val snap = tx.get(medCol.document(entry.medicineId))
-                    val med = snap.takeIf { it.exists() }
-                        ?.toObject(Medicine::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    if (med != null) {
-                        liveMedicines[entry.medicineId] = med
-                    }
-                }
-
-                var updatedCount = 0
-                val baseTs = System.currentTimeMillis()
-                distinctEntries.forEachIndexed { idx, entry ->
-                    val med = liveMedicines[entry.medicineId] ?: return@forEachIndexed
-                    val normalizedBatches = BatchFefoHelper.normalizeBatches(med)
-                    val currentStock = normalizedBatches.sumOf { it.stock }
-                    val targetStock = entry.physicalStock.coerceIn(0, 10_000_000)
-                    val diff = targetStock - currentStock
-                    if (diff == 0) return@forEachIndexed
-
-                    val medForOp = med.copy(batches = normalizedBatches, stock = currentStock)
-                    val updatedBatches: List<MedicineBatch>
-                    val finalStock: Int
-                    val finalBatch: String
-                    val finalExpiry: Long
-                    val batchLabel: String
-
-                    if (diff > 0) {
-                        val added = BatchFefoHelper.addStockToBatches(
-                            medicine = medForOp,
-                            addQty = diff,
-                            incomingBatchNumber = medForOp.batchNumber,
-                            incomingExpiryMillis = medForOp.expiryDateMillis,
-                            incomingSupplierName = medForOp.supplierName,
-                            incomingBuyPrice = medForOp.buyPrice
-                        )
-                        updatedBatches = added.batches
-                        finalStock = added.totalStock
-                        finalBatch = added.primaryBatchNumber
-                        finalExpiry = added.primaryExpiryMillis
-                        batchLabel = added.affectedBatchNumber
-                    } else {
-                        val deducted = BatchFefoHelper.deductFefo(
-                            medicine = medForOp,
-                            deductQty = -diff
-                        )
-                        updatedBatches = deducted.batches
-                        finalStock = deducted.totalStock
-                        finalBatch = deducted.primaryBatchNumber
-                        finalExpiry = deducted.primaryExpiryMillis
-                        batchLabel = deducted.movementBatchLabel
-                    }
-
-                    val actualDelta = finalStock - currentStock
-                    if (actualDelta != 0) {
-                        tx.update(
-                            medCol.document(med.id),
-                            mapOf(
-                                "stock" to finalStock,
-                                "batchNumber" to finalBatch,
-                                "expiryDateMillis" to finalExpiry,
-                                "batches" to BatchFefoHelper.toFirestoreBatchList(updatedBatches),
-                                "memberUids" to safeMembers,
-                                "updatedByUid" to activeUid,
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        )
-                        val movRef = movCol.document(generateOrderedMovementId(baseTs + idx))
-                        tx.set(
-                            movRef,
-                            buildMovementCreateMap(
-                                warehouseId = warehouseId,
-                                memberUids = safeMembers,
-                                medicineId = med.id,
-                                medicineName = med.name,
-                                delta = actualDelta,
-                                reason = "Opname ${med.rackLocation}: $cleanNote".take(160),
-                                batchNumber = batchLabel,
-                                actorUid = activeUid,
-                                actorName = actorName
-                            )
-                        )
-                        updatedCount++
-                    }
-                }
-                updatedCount
-            }.await()
-
-            Result.success(adjustedCount)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, colPath)
-            Result.failure(e)
-        }
-    }
+    ): Result<Int> = FirestoreWarehouseMaintenanceOps.applyStockOpname(
+        db = db,
+        requireUserId = ::requireUserId,
+        warehouseId = warehouseId,
+        memberUids = memberUids,
+        entries = entries,
+        note = note,
+        actorUid = actorUid,
+        actorName = actorName
+    )
 
     suspend fun applyMultiItemDeduction(
         warehouseId: String,
@@ -1840,98 +1547,16 @@ class FirestoreWarehouseRepository(
         reason: String,
         actorUid: String,
         actorName: String
-    ): Result<List<Medicine>> {
-        val colPath = "warehouses/$warehouseId/medicines"
-        return try {
-            val activeUid = requireUserId()
-            check(activeUid == actorUid) { "Sesi akun berubah." }
-            val safeMembers = sanitizeMemberUids(memberUids, activeUid)
-            val groupedQty = LinkedHashMap<String, Int>()
-            for (item in items) {
-                if (item.medicineId.isNotBlank() && item.quantity > 0) {
-                    groupedQty[item.medicineId] = (groupedQty[item.medicineId] ?: 0) + item.quantity
-                }
-            }
-            val validEntries = groupedQty.entries.take(80)
-            if (validEntries.isEmpty()) return Result.success(emptyList())
-
-            val medCol = db.collection("warehouses").document(warehouseId).collection("medicines")
-            val movCol = db.collection("warehouses").document(warehouseId).collection("stock_movements")
-            val cleanReason = reason.trim().ifBlank { "Scan Keluar Multi-Item" }.take(160)
-
-            val updatedMedicines = db.runTransaction { tx ->
-                // Read ALL target medicines BEFORE any writes
-                val liveMedicines = LinkedHashMap<String, Medicine>(validEntries.size)
-                for (entry in validEntries) {
-                    val snap = tx.get(medCol.document(entry.key))
-                    val med = snap.takeIf { it.exists() }
-                        ?.toObject(Medicine::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    if (med != null) {
-                        liveMedicines[entry.key] = med
-                    }
-                }
-
-                val resultList = ArrayList<Medicine>(validEntries.size)
-                val baseTs = System.currentTimeMillis()
-                validEntries.forEachIndexed { idx, entry ->
-                    val med = liveMedicines[entry.key] ?: return@forEachIndexed
-                    val normalized = BatchFefoHelper.normalizeBatches(med)
-                    val medForOp = med.copy(batches = normalized, stock = normalized.sumOf { it.stock })
-                    val deducted = BatchFefoHelper.deductFefo(
-                        medicine = medForOp,
-                        deductQty = entry.value
-                    )
-                    if (deducted.actualDelta != 0) {
-                        tx.update(
-                            medCol.document(med.id),
-                            mapOf(
-                                "stock" to deducted.totalStock,
-                                "batchNumber" to deducted.primaryBatchNumber,
-                                "expiryDateMillis" to deducted.primaryExpiryMillis,
-                                "batches" to BatchFefoHelper.toFirestoreBatchList(deducted.batches),
-                                "memberUids" to safeMembers,
-                                "updatedByUid" to activeUid,
-                                "updatedAt" to FieldValue.serverTimestamp()
-                            )
-                        )
-                        val movRef = movCol.document(generateOrderedMovementId(baseTs + idx))
-                        tx.set(
-                            movRef,
-                            buildMovementCreateMap(
-                                warehouseId = warehouseId,
-                                memberUids = safeMembers,
-                                medicineId = med.id,
-                                medicineName = med.name,
-                                delta = deducted.actualDelta,
-                                reason = cleanReason,
-                                batchNumber = deducted.movementBatchLabel,
-                                actorUid = activeUid,
-                                actorName = actorName
-                            )
-                        )
-                        resultList.add(
-                            med.copy(
-                                stock = deducted.totalStock,
-                                batchNumber = deducted.primaryBatchNumber,
-                                expiryDateMillis = deducted.primaryExpiryMillis,
-                                batches = deducted.batches,
-                                memberUids = safeMembers,
-                                updatedByUid = activeUid
-                            )
-                        )
-                    }
-                }
-                resultList
-            }.await()
-
-            Result.success(updatedMedicines)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, colPath)
-            Result.failure(e)
-        }
-    }
+    ): Result<List<Medicine>> = FirestoreWarehouseMaintenanceOps.applyMultiItemDeduction(
+        db = db,
+        requireUserId = ::requireUserId,
+        warehouseId = warehouseId,
+        memberUids = memberUids,
+        items = items,
+        reason = reason,
+        actorUid = actorUid,
+        actorName = actorName
+    )
 
     suspend fun updateMedicinePricingAndRetail(
         warehouseId: String,
@@ -1945,38 +1570,21 @@ class FirestoreWarehouseRepository(
         retailUnitName: String,
         retailSellPrice: Long,
         hasCustomRetailPrice: Boolean
-    ): Result<Unit> {
-        val docPath = "warehouses/$warehouseId/medicines/$medicineId"
-        return try {
-            val activeUid = requireUserId()
-            require(warehouseId.isNotBlank() && medicineId.isNotBlank()) { "Data obat tidak valid." }
-            val now = System.currentTimeMillis()
-            val payload = mapOf<String, Any>(
-                "buyDiscountPercent" to buyDiscountPercent.coerceIn(0.0, 95.0),
-                "includeTax11" to includeTax11,
-                "marginPercent" to marginPercent.coerceIn(0.0, 500.0),
-                "sellPrice" to sellPrice.coerceIn(0L, 1_000_000_000L),
-                "hasCustomSellPrice" to hasCustomSellPrice,
-                "unitsPerPack" to unitsPerPack.coerceIn(1, 5000),
-                "retailUnitName" to retailUnitName.trim().ifBlank { "Strip" }.take(24),
-                "retailSellPrice" to retailSellPrice.coerceIn(0L, 1_000_000_000L),
-                "hasCustomRetailPrice" to hasCustomRetailPrice,
-                "pricingUpdatedAtMillis" to now,
-                "updatedByUid" to activeUid,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            db.collection("warehouses").document(warehouseId)
-                .collection("medicines").document(medicineId)
-                .update(payload)
-                .await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
-            Result.failure(e)
-        }
-    }
+    ): Result<Unit> = FirestoreWarehouseMaintenanceOps.updateMedicinePricingAndRetail(
+        db = db,
+        requireUserId = ::requireUserId,
+        warehouseId = warehouseId,
+        medicineId = medicineId,
+        buyDiscountPercent = buyDiscountPercent,
+        includeTax11 = includeTax11,
+        marginPercent = marginPercent,
+        sellPrice = sellPrice,
+        hasCustomSellPrice = hasCustomSellPrice,
+        unitsPerPack = unitsPerPack,
+        retailUnitName = retailUnitName,
+        retailSellPrice = retailSellPrice,
+        hasCustomRetailPrice = hasCustomRetailPrice
+    )
 
     suspend fun updateMedicinePbfDiscountStatus(
         warehouseId: String,
@@ -1986,45 +1594,17 @@ class FirestoreWarehouseRepository(
         hnaPerUnit: Long? = null,
         supplierName: String? = null,
         resetManualBuyDiscount: Boolean = false
-    ): Result<Unit> {
-        val docPath = "warehouses/$warehouseId/medicines/$medicineId"
-        return try {
-            val activeUid = requireUserId()
-            require(warehouseId.isNotBlank() && medicineId.isNotBlank()) { "Data obat tidak valid." }
-            val normalizedStatus = when (status.uppercase()) {
-                "DISCOUNTED" -> "DISCOUNTED"
-                "NO_DISCOUNT" -> "NO_DISCOUNT"
-                else -> "UNRECORDED"
-            }
-            val safeDisc = if (normalizedStatus == "DISCOUNTED") discountPercent.coerceIn(0.0, 95.0) else 0.0
-            val payload = mutableMapOf<String, Any>(
-                "pbfDiscountStatus" to normalizedStatus,
-                "pbfDiscountPercent" to safeDisc,
-                "pbfDiscountUpdatedAtMillis" to System.currentTimeMillis(),
-                "updatedByUid" to activeUid,
-                "updatedAt" to FieldValue.serverTimestamp()
-            )
-            if (hnaPerUnit != null) {
-                payload["pbfHnaPerUnit"] = hnaPerUnit.coerceIn(0L, 1_000_000_000L)
-            }
-            if (supplierName != null) {
-                payload["pbfDiscountSupplier"] = supplierName.trim().take(100)
-            }
-            if (resetManualBuyDiscount) {
-                payload["buyDiscountPercent"] = 0.0
-            }
-            db.collection("warehouses").document(warehouseId)
-                .collection("medicines").document(medicineId)
-                .update(payload)
-                .await()
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docPath)
-            Result.failure(e)
-        }
-    }
+    ): Result<Unit> = FirestoreWarehouseMaintenanceOps.updateMedicinePbfDiscountStatus(
+        db = db,
+        requireUserId = ::requireUserId,
+        warehouseId = warehouseId,
+        medicineId = medicineId,
+        status = status,
+        discountPercent = discountPercent,
+        hnaPerUnit = hnaPerUnit,
+        supplierName = supplierName,
+        resetManualBuyDiscount = resetManualBuyDiscount
+    )
 
     suspend fun deleteMedicine(warehouseId: String, medicineId: String): Result<Unit> {
         val docPath = "warehouses/$warehouseId/medicines/$medicineId"
@@ -2048,119 +1628,23 @@ class FirestoreWarehouseRepository(
         warehouseId: String,
         uid: String,
         mode: MovementCleanupMode
-    ): Result<Int> {
-        val colPath = "warehouses/$warehouseId/stock_movements"
-        return try {
-            val activeUid = requireUserId()
-            check(activeUid == uid) { "Sesi akun berubah." }
-            val colRef = db.collection("warehouses").document(warehouseId).collection("stock_movements")
-            val docs = colRef.whereArrayContains("memberUids", activeUid)
-                .get()
-                .await()
-                .documents
+    ): Result<Int> = FirestoreWarehouseMaintenanceOps.cleanupOldStockMovements(
+        db = db,
+        requireUserId = ::requireUserId,
+        warehouseId = warehouseId,
+        uid = uid,
+        mode = mode
+    )
 
-            val refsToDelete = when (mode) {
-                MovementCleanupMode.KEEP_LATEST_50 -> {
-                    docs.sortedByDescending { doc ->
-                        val created = doc.getTimestamp("createdAt")?.toDate()?.time
-                        val updated = doc.getTimestamp("updatedAt")?.toDate()?.time
-                        created ?: updated ?: 0L
-                    }.drop(50).map { it.reference }
-                }
-                MovementCleanupMode.OLDER_THAN_30_DAYS -> {
-                    val cutoffMs = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(30)
-                    docs.filter { doc ->
-                        val ts = doc.getTimestamp("createdAt")?.toDate()?.time
-                            ?: doc.getTimestamp("updatedAt")?.toDate()?.time
-                        ts != null && ts < cutoffMs
-                    }.map { it.reference }
-                }
-            }
-
-            if (refsToDelete.isEmpty()) {
-                return Result.success(0)
-            }
-
-            refsToDelete.chunked(400).forEach { chunk ->
-                val batch = db.batch()
-                chunk.forEach { ref -> batch.delete(ref) }
-                batch.commit().await()
-            }
-            Result.success(refsToDelete.size)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.DELETE, colPath)
-            Result.failure(e)
-        }
-    }
-
-    private fun generateOrderedMovementId(timestampMs: Long = System.currentTimeMillis()): String {
-        val reverseTs = (REVERSE_TS_ANCHOR - timestampMs).coerceAtLeast(0L)
-        val suffix = java.util.UUID.randomUUID().toString().replace("-", "").take(6)
-        return "0_${reverseTs.toString().padStart(13, '0')}_$suffix"
-    }
+    private fun generateOrderedMovementId(timestampMs: Long = System.currentTimeMillis()): String =
+        FirestoreWarehouseMappers.generateOrderedMovementId(timestampMs)
 
     private fun buildMedicineCreateMap(
         warehouseId: String,
         memberUids: List<String>,
         med: Medicine,
         actorUid: String
-    ): Map<String, Any> {
-        val normalizedBatches = BatchFefoHelper.normalizeBatches(med)
-        val primary = normalizedBatches.first()
-        val totalStock = normalizedBatches.sumOf { it.stock }.coerceIn(0, 10_000_000)
-        val map = mutableMapOf<String, Any>(
-            "warehouseId" to warehouseId,
-            "memberUids" to memberUids,
-            "barcode" to med.barcode.trim().ifBlank { "000000" }.take(64),
-            "name" to med.name.trim().ifBlank { "Obat Gudang" }.take(120),
-            "genericName" to med.genericName.trim().take(120),
-            "category" to med.category.trim().ifBlank { BatchFefoHelper.CATEGORY_TABLET_KAPSUL }.take(60),
-            "unit" to med.unit.trim().ifBlank { "Box" }.take(30),
-            "rackLocation" to med.rackLocation.trim().ifBlank { "Rak A-01" }.take(60),
-            "buyPrice" to med.buyPrice.coerceIn(0L, 1_000_000_000L),
-            "stock" to totalStock,
-            "minStock" to med.minStock.coerceIn(0, 1_000_000),
-            "batchNumber" to primary.batchNumber,
-            "supplierName" to med.supplierName.trim().take(100),
-            "manufacturer" to med.manufacturer.trim().take(100),
-            "expiryDateMillis" to primary.expiryDateMillis,
-            "batches" to BatchFefoHelper.toFirestoreBatchList(normalizedBatches),
-            "updatedByUid" to actorUid,
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
-        if (med.unitsPerPack > 1) {
-            map["unitsPerPack"] = med.unitsPerPack.coerceIn(1, 5000)
-            map["retailUnitName"] = med.retailUnitName.trim().ifBlank { "Strip" }.take(24)
-        }
-        if (med.pricingUpdatedAtMillis > 0L) {
-            map["sellPrice"] = med.sellPrice.coerceIn(0L, 1_000_000_000L)
-            map["hasCustomSellPrice"] = med.hasCustomSellPrice
-            map["buyDiscountPercent"] = med.buyDiscountPercent.coerceIn(0.0, 95.0)
-            map["includeTax11"] = med.includeTax11
-            map["marginPercent"] = med.marginPercent.coerceIn(0.0, 500.0)
-            map["unitsPerPack"] = med.unitsPerPack.coerceIn(1, 5000)
-            map["retailUnitName"] = med.retailUnitName.trim().ifBlank { "Strip" }.take(24)
-            map["retailSellPrice"] = med.retailSellPrice.coerceIn(0L, 1_000_000_000L)
-            map["hasCustomRetailPrice"] = med.hasCustomRetailPrice
-            map["pricingUpdatedAtMillis"] = med.pricingUpdatedAtMillis.coerceAtLeast(0L)
-        }
-        if (med.pbfDiscountUpdatedAtMillis > 0L) {
-            val safeStatus = when (med.pbfDiscountStatus.uppercase()) {
-                "DISCOUNTED" -> "DISCOUNTED"
-                "NO_DISCOUNT" -> "NO_DISCOUNT"
-                else -> "UNRECORDED"
-            }
-            map["pbfDiscountStatus"] = safeStatus
-            map["pbfDiscountPercent"] = if (safeStatus == "DISCOUNTED") med.pbfDiscountPercent.coerceIn(0.0, 95.0) else 0.0
-            map["pbfHnaPerUnit"] = med.pbfHnaPerUnit.coerceIn(0L, 1_000_000_000L)
-            map["pbfDiscountSupplier"] = med.pbfDiscountSupplier.trim().take(100)
-            map["pbfDiscountUpdatedAtMillis"] = med.pbfDiscountUpdatedAtMillis.coerceAtLeast(0L)
-        }
-        return map
-    }
+    ): Map<String, Any> = FirestoreWarehouseMappers.buildMedicineCreateMap(warehouseId, memberUids, med, actorUid)
 
     private fun buildMovementCreateMap(
         warehouseId: String,
@@ -2172,22 +1656,17 @@ class FirestoreWarehouseRepository(
         batchNumber: String,
         actorUid: String,
         actorName: String
-    ): Map<String, Any> {
-        val nonZeroDelta = if (delta == 0) 1 else delta.coerceIn(-10_000_000, 10_000_000)
-        return mapOf(
-            "warehouseId" to warehouseId,
-            "memberUids" to memberUids,
-            "medicineId" to medicineId,
-            "medicineName" to medicineName.trim().ifBlank { "Obat" }.take(120),
-            "delta" to nonZeroDelta,
-            "reason" to reason.trim().ifBlank { "Penyesuaian Stok" }.take(160),
-            "batchNumber" to batchNumber.trim().take(60),
-            "actorUid" to actorUid,
-            "actorName" to safeName(actorName),
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
-    }
+    ): Map<String, Any> = FirestoreWarehouseMappers.buildMovementCreateMap(
+        warehouseId = warehouseId,
+        memberUids = memberUids,
+        medicineId = medicineId,
+        medicineName = medicineName,
+        delta = delta,
+        reason = reason,
+        batchNumber = batchNumber,
+        actorUid = actorUid,
+        actorName = actorName
+    )
 
     private fun buildInvoiceLineMap(
         medicineId: String,
@@ -2198,24 +1677,19 @@ class FirestoreWarehouseRepository(
         batchNumber: String,
         manufacturer: String,
         expiryDateMillis: Long
-    ): Map<String, Any> {
-        return mapOf(
-            "medicineId" to medicineId.take(128),
-            "medicineName" to medicineName.trim().ifBlank { "Obat" }.take(120),
-            "quantity" to quantity.coerceIn(1, 10_000_000),
-            "unit" to unit.trim().ifBlank { "Box" }.take(30),
-            "buyPrice" to buyPrice.coerceIn(0L, 1_000_000_000L),
-            "batchNumber" to batchNumber.trim().take(60),
-            "manufacturer" to manufacturer.trim().take(100),
-            "expiryDateMillis" to expiryDateMillis.coerceAtLeast(0L)
-        )
-    }
+    ): Map<String, Any> = FirestoreWarehouseMappers.buildInvoiceLineMap(
+        medicineId = medicineId,
+        medicineName = medicineName,
+        quantity = quantity,
+        unit = unit,
+        buyPrice = buyPrice,
+        batchNumber = batchNumber,
+        manufacturer = manufacturer,
+        expiryDateMillis = expiryDateMillis
+    )
 
-    private fun generateInviteCode(uid: String): String {
-        val hashPart = abs(uid.hashCode()).toString(36).uppercase().padStart(4, '0').take(4)
-        val timePart = (System.currentTimeMillis() % 1679616L).toString(36).uppercase().padStart(4, '0').take(4)
-        return "APT$hashPart$timePart"
-    }
+    private fun generateInviteCode(uid: String): String =
+        FirestoreWarehouseMappers.generateInviteCode(uid)
 
     companion object {
         @Volatile

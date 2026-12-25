@@ -49,203 +49,6 @@ import kotlinx.coroutines.launch
 
 private const val TAG = "ApotekViewModel"
 
-@Immutable
-data class CategoryStockStat(
-    val category: String,
-    val skuCount: Int,
-    val totalUnits: Int,
-    val valuation: Long
-)
-
-@Immutable
-data class MedicineDisplayItem(
-    val medicine: Medicine,
-    val expiryStatus: ExpiryStatus,
-    val daysLeft: Long,
-    val formattedPrice: String,
-    val formattedTotalValue: String,
-    val supplierLabel: String,
-    val subtitle: String,
-    val metaLine: String,
-    val searchKey: String,
-    val activeBatches: List<MedicineBatch> = emptyList(),
-    val batchCount: Int = 1
-)
-
-@Immutable
-data class BatchExpiryItem(
-    val key: String,
-    val medicine: Medicine,
-    val batchNumber: String,
-    val expiryDateMillis: Long,
-    val stock: Int,
-    val expiryStatus: ExpiryStatus,
-    val daysLeft: Long,
-    val formattedExpiry: String,
-    val batchOrder: Int,
-    val totalBatchesForMedicine: Int,
-    val supplierName: String = "",
-    val buyPrice: Long = 0L
-)
-
-@Immutable
-data class PbfSourceBreakdown(
-    val key: String,
-    val supplierName: String,
-    val manufacturer: String,
-    val totalStock: Int,
-    val unit: String,
-    val latestBuyPrice: Long,
-    val formattedBuyPrice: String,
-    val earliestExpiryMillis: Long,
-    val formattedEarliestExpiry: String,
-    val earliestExpiryStatus: ExpiryStatus,
-    val earliestDaysLeft: Long,
-    val batchCount: Int,
-    val batchesSummary: String,
-    val rackLocation: String,
-    val searchText: String = ""
-)
-
-@Immutable
-data class MedicinePbfGroup(
-    val key: String,
-    val medicineName: String,
-    val genericName: String,
-    val category: String,
-    val unit: String,
-    val totalStock: Int,
-    val minStock: Int,
-    val pbfSources: List<PbfSourceBreakdown>,
-    val pbfCount: Int,
-    val searchKey: String
-)
-
-@Immutable
-data class PbfFilterOption(
-    val supplierName: String,
-    val medicineCount: Int
-)
-
-@Immutable
-sealed interface WarehouseScanResult {
-    data class ExistingMedicine(val medicine: Medicine) : WarehouseScanResult
-    data class NewBarcode(val barcode: String) : WarehouseScanResult
-}
-
-@Immutable
-data class ReviewInvoiceLine(
-    val localId: Int,
-    val invoiceItemName: String,
-    val matchedMedicineId: String?,
-    val quantity: Int,
-    val unit: String,
-    val buyPricePerUnit: Long,
-    val batchNumber: String,
-    val manufacturer: String = "",
-    val category: String = "",
-    val expiryDateIso: String?,
-    val included: Boolean = true,
-    val forceCreateNew: Boolean = false,
-    val hnaPerUnit: Long = 0L,
-    val discountPercent: Double = 0.0,
-    val bonusQuantity: Int = 0,
-    val lineTotalPrinted: Long = 0L,
-    val packQuantity: Int = quantity,
-    val packUnit: String = unit,
-    val packBuyPricePerUnit: Long = buyPricePerUnit,
-    val packContentsCount: Int = 1,
-    val packContentsUnit: String = "",
-    val conversionApplied: Boolean = false,
-    val mathWarning: String? = null,
-    val manufacturerInferred: Boolean = false,
-    val manufacturerSource: String = "",
-    val baseBuyPricePerUnit: Long = buyPricePerUnit,
-    val basePackBuyPricePerUnit: Long = packBuyPricePerUnit,
-    val priceAlreadyIncludesPpn: Boolean = false,
-    val retailUnitsPerPack: Int = if (packContentsCount > 1) packContentsCount else 1,
-    val retailUnitName: String = packContentsUnit.ifBlank { "Strip" },
-    val skipPbfDiscountUpdate: Boolean = false,
-    val updateCashierTaxMode: Boolean = false,
-    val cashierIncludeTax11: Boolean = true
-)
-
-@Immutable
-sealed interface InvoiceScanUiState {
-    data object Idle : InvoiceScanUiState
-    data class Analyzing(
-        val previewBitmap: Bitmap?,
-        val statusMessage: String? = null,
-        val pageCount: Int = 1
-    ) : InvoiceScanUiState
-    data class Review(
-        val invoiceNumber: String,
-        val supplierName: String,
-        val lines: List<ReviewInvoiceLine>,
-        val pageCount: Int = 1,
-        val invoiceDateIso: String? = null,
-        val dueDateIso: String? = null,
-        val crossCheckReport: InvoiceCrossCheckReport? = null,
-        val ppnIncludedInLinePrices: Boolean? = null
-    ) : InvoiceScanUiState
-    data class Error(val message: String, val previewBitmap: Bitmap? = null) : InvoiceScanUiState
-}
-
-@Immutable
-data class DetectedPackageInfo(
-    val name: String,
-    val genericName: String,
-    val manufacturer: String,
-    val category: String,
-    val unit: String,
-    val barcode: String,
-    val batchNumber: String,
-    val expiryDateMillis: Long?,
-    val expiryDateIso: String?,
-    val packageType: String,
-    val matchedMedicineId: String?,
-    val detectionNotes: String,
-    val primaryPreviewBitmap: Bitmap? = null,
-    val secondaryPreviewBitmap: Bitmap? = null
-)
-
-@Immutable
-sealed interface PackageScanUiState {
-    data object Idle : PackageScanUiState
-    data class Analyzing(
-        val primaryPreview: Bitmap?,
-        val secondaryPreview: Bitmap? = null
-    ) : PackageScanUiState
-    data class Result(val info: DetectedPackageInfo) : PackageScanUiState
-    data class Error(
-        val message: String,
-        val primaryPreview: Bitmap? = null,
-        val secondaryPreview: Bitmap? = null
-    ) : PackageScanUiState
-}
-
-internal data class CatalogSummary(
-    val medicines: List<Medicine> = emptyList(),
-    val displayItems: List<MedicineDisplayItem> = emptyList(),
-    val batchExpiryItems: List<BatchExpiryItem> = emptyList(),
-    val pbfMedicineItems: List<MedicinePbfGroup> = emptyList(),
-    val pbfFilterOptions: List<PbfFilterOption> = emptyList(),
-    val availableSuppliers: List<String> = emptyList(),
-    val distinctPbfCount: Int = 0,
-    val multiPbfMedicineCount: Int = 0,
-    val expiredBatchCount: Int = 0,
-    val criticalBatchCount: Int = 0,
-    val warningBatchCount: Int = 0,
-    val safeBatchCount: Int = 0,
-    val lowStockMedicines: List<Medicine> = emptyList(),
-    val expiredMedicines: List<Medicine> = emptyList(),
-    val criticalExpiryMedicines: List<Medicine> = emptyList(),
-    val warningExpiryMedicines: List<Medicine> = emptyList(),
-    val categoryStats: List<CategoryStockStat> = emptyList(),
-    val totalUnitsInWarehouse: Int = 0,
-    val totalWarehouseValuation: Long = 0L
-)
-
 private data class CategoryAccumulator(
     var skuCount: Int = 0,
     var totalUnits: Int = 0,
@@ -284,7 +87,18 @@ private data class StatusFlags(
     val isSharing: Boolean,
     val isCleaning: Boolean,
     val isBatchSaving: Boolean,
-    val snackbar: String?
+    val snackbar: String?,
+    val movementLimit: Long,
+    val invoiceLimit: Long,
+    val isLoadingMoreMovements: Boolean,
+    val isLoadingMoreInvoices: Boolean
+)
+
+private data class PaginationFlags(
+    val movementLimit: Long,
+    val invoiceLimit: Long,
+    val isLoadingMoreMovements: Boolean,
+    val isLoadingMoreInvoices: Boolean
 )
 
 private sealed interface SyncStreamResult<out T> {
@@ -293,46 +107,6 @@ private sealed interface SyncStreamResult<out T> {
     data class Error(val message: String) : SyncStreamResult<Nothing>
 }
 
-@Immutable
-data class ApotekUiState(
-    val isInitialized: Boolean = false,
-    val currentUserId: String = "",
-    val currentUserName: String = "",
-    val currentUserEmail: String = "",
-    val activeWarehouse: Warehouse? = null,
-    val medicines: List<Medicine> = emptyList(),
-    val medicineDisplayItems: List<MedicineDisplayItem> = emptyList(),
-    val batchExpiryItems: List<BatchExpiryItem> = emptyList(),
-    val pbfMedicineItems: List<MedicinePbfGroup> = emptyList(),
-    val pbfFilterOptions: List<PbfFilterOption> = emptyList(),
-    val availableSuppliers: List<String> = emptyList(),
-    val distinctPbfCount: Int = 0,
-    val multiPbfMedicineCount: Int = 0,
-    val expiredBatchCount: Int = 0,
-    val criticalBatchCount: Int = 0,
-    val warningBatchCount: Int = 0,
-    val safeBatchCount: Int = 0,
-    val lowStockMedicines: List<Medicine> = emptyList(),
-    val expiredMedicines: List<Medicine> = emptyList(),
-    val criticalExpiryMedicines: List<Medicine> = emptyList(),
-    val warningExpiryMedicines: List<Medicine> = emptyList(),
-    val stockMovements: List<StockMovement> = emptyList(),
-    val invoiceArchives: List<InvoiceArchiveRecord> = emptyList(),
-    val pbfPriceComparisons: List<PbfPriceComparisonRow> = emptyList(),
-    val categoryStats: List<CategoryStockStat> = emptyList(),
-    val totalUnitsInWarehouse: Int = 0,
-    val totalWarehouseValuation: Long = 0L,
-    val autoNotifyEnabled: Boolean = true,
-    val pendingScanResult: WarehouseScanResult? = null,
-    val invoiceScanState: InvoiceScanUiState = InvoiceScanUiState.Idle,
-    val packageScanState: PackageScanUiState = PackageScanUiState.Idle,
-    val isJoiningWarehouse: Boolean = false,
-    val isSharingApk: Boolean = false,
-    val isCleaningMovements: Boolean = false,
-    val isBatchSaving: Boolean = false,
-    val syncError: String? = null,
-    val snackbarMessage: String? = null
-)
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ApotekViewModel(
@@ -359,9 +133,14 @@ class ApotekViewModel(
     private val _isSharingApk = MutableStateFlow(false)
     private val _isCleaningMovements = MutableStateFlow(false)
     private val _isBatchSaving = MutableStateFlow(false)
+    private val _movementLimit = MutableStateFlow(com.example.data.repository.MOVEMENT_QUERY_LIMIT)
+    private val _invoiceLimit = MutableStateFlow(com.example.data.repository.INVOICE_QUERY_LIMIT)
+    private val _isLoadingMoreMovements = MutableStateFlow(false)
+    private val _isLoadingMoreInvoices = MutableStateFlow(false)
     private val _snackbar = MutableStateFlow<String?>(null)
     private var hasNotifiedInitialSession = false
     private var lastSyncedMemberKey: String? = null
+    private var lastPaginatedWarehouseId: String? = null
 
     init {
         bootstrapWarehouse()
@@ -438,39 +217,76 @@ class ApotekViewModel(
             }
         }
 
-    private val movementsStreamFlow: Flow<SyncStreamResult<List<StockMovement>>> = activeWarehouseIdFlow
-        .flatMapLatest { whIdRes ->
+    private val movementsStreamFlow: Flow<SyncStreamResult<List<StockMovement>>> = combine(
+        activeWarehouseIdFlow,
+        _movementLimit
+    ) { whIdRes, limit -> whIdRes to limit }
+        .flatMapLatest { (whIdRes, limit) ->
             when (whIdRes) {
                 is SyncStreamResult.Loading -> flowOf(SyncStreamResult.Loading)
                 is SyncStreamResult.Error -> flowOf(SyncStreamResult.Error(whIdRes.message))
                 is SyncStreamResult.Success -> {
                     val whId = whIdRes.data
+                    if (whId != lastPaginatedWarehouseId) {
+                        lastPaginatedWarehouseId = whId
+                        _movementLimit.value = com.example.data.repository.MOVEMENT_QUERY_LIMIT
+                        _invoiceLimit.value = com.example.data.repository.INVOICE_QUERY_LIMIT
+                    }
                     if (whId.isBlank()) {
+                        _isLoadingMoreMovements.value = false
                         flowOf(SyncStreamResult.Success(emptyList()))
                     } else {
-                        repository.observeStockMovements(whId, currentUserId)
+                        repository.observeStockMovements(whId, currentUserId, limit)
                             .asSyncResult("Gagal menyinkronkan log mutasi")
+                            .map { result ->
+                                _isLoadingMoreMovements.value = false
+                                result
+                            }
                     }
                 }
             }
         }
 
-    private val invoicesStreamFlow: Flow<SyncStreamResult<List<InvoiceArchiveRecord>>> = activeWarehouseIdFlow
-        .flatMapLatest { whIdRes ->
+    private val invoicesStreamFlow: Flow<SyncStreamResult<List<InvoiceArchiveRecord>>> = combine(
+        activeWarehouseIdFlow,
+        _invoiceLimit
+    ) { whIdRes, limit -> whIdRes to limit }
+        .flatMapLatest { (whIdRes, limit) ->
             when (whIdRes) {
                 is SyncStreamResult.Loading -> flowOf(SyncStreamResult.Loading)
                 is SyncStreamResult.Error -> flowOf(SyncStreamResult.Error(whIdRes.message))
                 is SyncStreamResult.Success -> {
                     val whId = whIdRes.data
                     if (whId.isBlank()) {
+                        _isLoadingMoreInvoices.value = false
                         flowOf(SyncStreamResult.Success(emptyList()))
                     } else {
-                        repository.observeInvoices(whId, currentUserId)
+                        repository.observeInvoices(whId, currentUserId, limit)
                             .asSyncResult("Gagal menyinkronkan arsip faktur")
+                            .map { result ->
+                                _isLoadingMoreInvoices.value = false
+                                result
+                            }
                     }
                 }
             }
         }
+
+    fun loadMoreMovements() {
+        val current = _movementLimit.value
+        val max = com.example.data.repository.MOVEMENT_QUERY_MAX_LIMIT
+        if (current >= max || _isLoadingMoreMovements.value) return
+        _isLoadingMoreMovements.value = true
+        _movementLimit.value = (current + com.example.data.repository.MOVEMENT_QUERY_LIMIT).coerceAtMost(max)
+    }
+
+    fun loadMoreInvoices() {
+        val current = _invoiceLimit.value
+        val max = com.example.data.repository.INVOICE_QUERY_MAX_LIMIT
+        if (current >= max || _isLoadingMoreInvoices.value) return
+        _isLoadingMoreInvoices.value = true
+        _invoiceLimit.value = (current + com.example.data.repository.INVOICE_QUERY_LIMIT).coerceAtMost(max)
+    }
 
     private val legacySupplierMapFlow: Flow<Map<Pair<String, String>, String>> = movementsStreamFlow
         .map { movRes ->
@@ -847,6 +663,20 @@ class ApotekViewModel(
         }
     }
 
+    private val paginationFlagsFlow = combine(
+        _movementLimit,
+        _invoiceLimit,
+        _isLoadingMoreMovements,
+        _isLoadingMoreInvoices
+    ) { movLimit, invLimit, loadingMov, loadingInv ->
+        PaginationFlags(
+            movementLimit = movLimit,
+            invoiceLimit = invLimit,
+            isLoadingMoreMovements = loadingMov,
+            isLoadingMoreInvoices = loadingInv
+        )
+    }
+
     private val statusFlagsFlow = combine(
         _pendingScanResult,
         _invoiceScanState,
@@ -855,9 +685,10 @@ class ApotekViewModel(
         _isSharingApk,
         _isCleaningMovements,
         _isBatchSaving,
-        _snackbar
+        _snackbar,
+        paginationFlagsFlow
     ) { values ->
-        @Suppress("UNCHECKED_CAST")
+        val pageFlags = values[8] as PaginationFlags
         StatusFlags(
             scanResult = values[0] as WarehouseScanResult?,
             invoiceState = values[1] as InvoiceScanUiState,
@@ -866,7 +697,11 @@ class ApotekViewModel(
             isSharing = values[4] as Boolean,
             isCleaning = values[5] as Boolean,
             isBatchSaving = values[6] as Boolean,
-            snackbar = values[7] as String?
+            snackbar = values[7] as String?,
+            movementLimit = pageFlags.movementLimit,
+            invoiceLimit = pageFlags.invoiceLimit,
+            isLoadingMoreMovements = pageFlags.isLoadingMoreMovements,
+            isLoadingMoreInvoices = pageFlags.isLoadingMoreInvoices
         )
     }
 
@@ -962,6 +797,12 @@ class ApotekViewModel(
             warningExpiryMedicines = summary.warningExpiryMedicines,
             stockMovements = movements,
             invoiceArchives = invoices,
+            hasMoreMovements = movements.size.toLong() >= flags.movementLimit &&
+                flags.movementLimit < com.example.data.repository.MOVEMENT_QUERY_MAX_LIMIT,
+            isLoadingMoreMovements = flags.isLoadingMoreMovements,
+            hasMoreInvoices = invoices.size.toLong() >= flags.invoiceLimit &&
+                flags.invoiceLimit < com.example.data.repository.INVOICE_QUERY_MAX_LIMIT,
+            isLoadingMoreInvoices = flags.isLoadingMoreInvoices,
             pbfPriceComparisons = priceComparisons,
             categoryStats = summary.categoryStats,
             totalUnitsInWarehouse = summary.totalUnitsInWarehouse,

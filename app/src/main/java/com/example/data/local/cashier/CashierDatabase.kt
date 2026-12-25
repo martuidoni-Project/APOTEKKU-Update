@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
@@ -17,7 +18,13 @@ import kotlinx.coroutines.flow.Flow
 const val SYNC_STATUS_PENDING = "PENDING"
 const val SYNC_STATUS_SYNCED = "SYNCED"
 
-@Entity(tableName = "cashier_catalog_cache")
+@Entity(
+    tableName = "cashier_catalog_cache",
+    indices = [
+        Index(name = "idx_cashier_catalog_warehouse", value = ["warehouseId"]),
+        Index(name = "idx_cashier_catalog_warehouse_barcode", value = ["warehouseId", "barcode"])
+    ]
+)
 data class CashierCatalogCacheEntity(
     @PrimaryKey val medicineId: String,
     val warehouseId: String,
@@ -47,7 +54,13 @@ data class CashierCatalogCacheEntity(
     val pbfDiscountUpdatedAtMillis: Long = 0L
 )
 
-@Entity(tableName = "cashier_sales")
+@Entity(
+    tableName = "cashier_sales",
+    indices = [
+        Index(name = "idx_cashier_sales_warehouse_created", value = ["warehouseId", "createdAtMillis"]),
+        Index(name = "idx_cashier_sales_warehouse_sync_created", value = ["warehouseId", "syncStatus", "createdAtMillis"])
+    ]
+)
 data class CashierSaleEntity(
     @PrimaryKey val id: String,
     val warehouseId: String,
@@ -66,7 +79,12 @@ data class CashierSaleEntity(
     val syncedAtMillis: Long?
 )
 
-@Entity(tableName = "cashier_shift_history")
+@Entity(
+    tableName = "cashier_shift_history",
+    indices = [
+        Index(name = "idx_cashier_shift_warehouse_closed", value = ["warehouseId", "closedAtMillis"])
+    ]
+)
 data class CashierCloseShiftEntity(
     @PrimaryKey val id: String,
     val warehouseId: String,
@@ -215,6 +233,9 @@ interface CashierDao {
     @Query("DELETE FROM cashier_sales WHERE id = :saleId AND syncStatus = '$SYNC_STATUS_PENDING'")
     suspend fun deletePendingSaleById(saleId: String)
 
+    @Query("DELETE FROM cashier_sales WHERE warehouseId = :warehouseId AND syncStatus = '$SYNC_STATUS_SYNCED' AND createdAtMillis < :cutoffMillis")
+    suspend fun pruneOldSyncedSales(warehouseId: String, cutoffMillis: Long): Int
+
     @Query("SELECT * FROM cashier_shift_history WHERE warehouseId = :warehouseId ORDER BY closedAtMillis DESC LIMIT 30")
     fun observeShiftHistory(warehouseId: String): Flow<List<CashierCloseShiftEntity>>
 
@@ -228,7 +249,7 @@ interface CashierDao {
         CashierSaleEntity::class,
         CashierCloseShiftEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class CashierDatabase : RoomDatabase() {
@@ -257,6 +278,16 @@ abstract class CashierDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_cashier_catalog_warehouse` ON `cashier_catalog_cache` (`warehouseId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_cashier_catalog_warehouse_barcode` ON `cashier_catalog_cache` (`warehouseId`, `barcode`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_cashier_sales_warehouse_created` ON `cashier_sales` (`warehouseId`, `createdAtMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_cashier_sales_warehouse_sync_created` ON `cashier_sales` (`warehouseId`, `syncStatus`, `createdAtMillis`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `idx_cashier_shift_warehouse_closed` ON `cashier_shift_history` (`warehouseId`, `closedAtMillis`)")
+            }
+        }
+
         @Volatile
         private var instance: CashierDatabase? = null
 
@@ -266,8 +297,7 @@ abstract class CashierDatabase : RoomDatabase() {
                     context.applicationContext,
                     CashierDatabase::class.java,
                     "apotekku_cashier_offline.db"
-                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3)
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     .build()
                     .also { instance = it }
             }

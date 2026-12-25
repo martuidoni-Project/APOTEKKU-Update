@@ -241,7 +241,15 @@ fun BluetoothPrinterSheet(
                                             paperWidth = printerConfig.paperWidth,
                                             autoCut = printerConfig.autoCutEnabled
                                         )
-                                        BluetoothPrinterManager.printBytes(context, printerConfig.address, bytes)
+                                        BluetoothPrinterManager.printBytes(
+                                            context = context,
+                                            printerAddress = printerConfig.address,
+                                            bytes = bytes,
+                                            onReconnecting = { attempt, maxAttempts ->
+                                                feedbackIsError = false
+                                                feedbackMessage = "Menghubungkan ulang printer ($attempt/$maxAttempts)..."
+                                            }
+                                        )
                                             .onSuccess {
                                                 feedbackIsError = false
                                                 feedbackMessage = "Tes cetak terkirim ke ${printerConfig.name}."

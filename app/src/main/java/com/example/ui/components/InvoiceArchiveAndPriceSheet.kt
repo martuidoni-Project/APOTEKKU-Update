@@ -18,12 +18,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -62,6 +64,9 @@ fun InvoiceArchiveAndPriceSheet(
     invoices: List<InvoiceArchiveRecord>,
     priceComparisons: List<PbfPriceComparisonRow>,
     initialShowPriceCompare: Boolean = false,
+    hasMoreInvoices: Boolean = false,
+    isLoadingMoreInvoices: Boolean = false,
+    onLoadMoreInvoices: () -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -213,6 +218,33 @@ fun InvoiceArchiveAndPriceSheet(
                                     expandedInvoiceId = if (isExpanded) null else inv.id
                                 }
                             )
+                        }
+                        if (hasMoreInvoices) {
+                            item(key = "load_more_invoices") {
+                                OutlinedButton(
+                                    onClick = onLoadMoreInvoices,
+                                    enabled = !isLoadingMoreInvoices,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("load_more_invoices_button")
+                                ) {
+                                    if (isLoadingMoreInvoices) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                        Text("Memuat faktur lama...")
+                                    } else {
+                                        Text(
+                                            text = "Muat Faktur Lebih Lama",
+                                            fontWeight = FontWeight.SemiBold
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 } else {

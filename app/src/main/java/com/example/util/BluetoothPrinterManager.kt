@@ -15,12 +15,14 @@ import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.UUID
+import kotlin.coroutines.coroutineContext
 
 @Immutable
 data class PairedPrinterDevice(
@@ -124,6 +126,8 @@ object BluetoothPrinterManager {
     private const val CHUNK_SIZE_BYTES = 512
     private const val CHUNK_PAUSE_MS = 20L
     private const val SPOOL_FLUSH_DELAY_MS = 320L
+    private const val MAX_CONNECT_ATTEMPTS = 3
+    private val RECONNECT_BACKOFF_MS = longArrayOf(450L, 900L)
 
     private val likelyPrinterKeywords = listOf(
         "vsc", "rpp", "mpt", "mtp", "pos", "printer", "thermal",
@@ -192,7 +196,8 @@ object BluetoothPrinterManager {
     suspend fun printBytes(
         context: Context,
         printerAddress: String,
-        bytes: ByteArray
+        bytes: ByteArray,
+        onReconnecting: ((attempt: Int, maxAttempts: Int) -> Unit)? = null
     ): Result<Unit> = withContext(Dispatchers.IO) {
         if (printerAddress.isBlank()) {
             return@withContext Result.failure(IllegalArgumentException("Pilih printer Bluetooth terlebih dahulu."))
@@ -214,10 +219,15 @@ object BluetoothPrinterManager {
 
         var socket: BluetoothSocket? = null
         try {
-            socket = connectWithFallback(device)
+            socket = connectWithRetry(
+                device = device,
+                maxAttempts = MAX_CONNECT_ATTEMPTS,
+                onReconnecting = onReconnecting
+            )
             val outputStream = socket.outputStream
             var offset = 0
             while (offset < bytes.size) {
+                coroutineContext.ensureActive()
                 val length = (bytes.size - offset).coerceAtMost(CHUNK_SIZE_BYTES)
                 outputStream.write(bytes, offset, length)
                 offset += length
@@ -234,9 +244,10 @@ object BluetoothPrinterManager {
             Result.failure(SecurityException("Izin Bluetooth ditolak. Aktifkan izin Perangkat Sekitar."))
         } catch (_: IOException) {
             Result.failure(
-                IOException("Gagal terhubung ke printer. Pastikan printer menyala, dalam jangkauan, dan kertas tersedia.")
+                IOException("Gagal terhubung ke printer setelah $MAX_CONNECT_ATTEMPTS percobaan. Pastikan printer menyala, dalam jangkauan, dan kertas tersedia.")
             )
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             Result.failure(IllegalStateException("Gagal mencetak struk: ${e.message ?: "terjadi kesalahan"}"))
         } finally {
             try {
@@ -245,6 +256,34 @@ object BluetoothPrinterManager {
                 // Ignore close failure
             }
         }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun connectWithRetry(
+        device: BluetoothDevice,
+        maxAttempts: Int,
+        onReconnecting: ((attempt: Int, maxAttempts: Int) -> Unit)?
+    ): BluetoothSocket {
+        var lastError: IOException? = null
+        for (attempt in 1..maxAttempts) {
+            coroutineContext.ensureActive()
+            if (attempt > 1) {
+                onReconnecting?.let { callback ->
+                    withContext(Dispatchers.Main.immediate) {
+                        callback(attempt, maxAttempts)
+                    }
+                }
+                val waitMs = RECONNECT_BACKOFF_MS.getOrElse(attempt - 2) { RECONNECT_BACKOFF_MS.last() }
+                delay(waitMs)
+                coroutineContext.ensureActive()
+            }
+            try {
+                return connectWithFallback(device)
+            } catch (ioError: IOException) {
+                lastError = ioError
+            }
+        }
+        throw lastError ?: IOException("Gagal membuka koneksi Bluetooth.")
     }
 
     fun openBluetoothSettings(context: Context) {

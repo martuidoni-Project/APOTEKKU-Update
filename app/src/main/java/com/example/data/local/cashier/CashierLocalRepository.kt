@@ -748,6 +748,11 @@ class CashierLocalRepository(
                 syncMessage = syncMessage.take(180)
             )
         )
+        // Simpan maksimal 90 hari riwayat lokal yang sudah tersinkron; transaksi PENDING tidak pernah dihapus.
+        dao.pruneOldSyncedSales(
+            warehouseId = warehouseId,
+            cutoffMillis = now - (90L * 24L * 60L * 60L * 1000L)
+        )
     }
 
     private fun CashierSaleEntity.toDomain(): CashierSaleRecord {
