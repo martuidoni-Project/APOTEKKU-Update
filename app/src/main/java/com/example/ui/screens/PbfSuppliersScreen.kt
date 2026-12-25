@@ -13,7 +13,6 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,22 +20,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -56,29 +50,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.local.cashier.CashierProduct
 import com.example.data.remote.InvoiceArchiveRecord
 import com.example.data.remote.Medicine
-import com.example.data.remote.MedicineBatch
 import com.example.ui.MedicinePbfGroup
 import com.example.ui.PbfFilterOption
 import com.example.ui.PbfSourceBreakdown
 import com.example.ui.components.ExpiryStatusPill
 import com.example.ui.components.InvoiceArchiveAndPriceSheet
-import com.example.ui.components.IosGroupedSection
 import com.example.ui.components.IosSearchBar
-import com.example.ui.components.IosSheetDragHandle
-import com.example.ui.components.IosSheetHeader
-import com.example.ui.components.IosSheetShape
 import com.example.ui.components.MetricHighlightCard
+import com.example.ui.components.PbfMedicineDetailSheet
 import com.example.ui.components.PurchaseOrderSheet
 import com.example.ui.components.ScrollToTopButton
 import com.example.ui.components.StockStatusPill
 import com.example.ui.theme.ApotekStatusColors
 import com.example.ui.theme.MonoLabelMedium
 import com.example.ui.theme.MonoLabelSmall
-import com.example.util.BatchFefoHelper
 import com.example.util.ExpiryStatus
-import com.example.util.Formatters
 import com.example.util.MedicineMatcher
 import com.example.util.PbfPriceComparisonRow
 import kotlinx.coroutines.delay
@@ -175,6 +164,7 @@ fun PbfSuppliersScreen(
     invoiceArchives: List<InvoiceArchiveRecord> = emptyList(),
     priceComparisons: List<PbfPriceComparisonRow> = emptyList(),
     warehouseName: String = "",
+    cashierProductsById: Map<String, CashierProduct> = emptyMap(),
     onShowMessage: (String) -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -459,6 +449,8 @@ fun PbfSuppliersScreen(
             group = activeFullGroup,
             selectedSupplierName = selectedSupplierName,
             medicines = medicines,
+            invoiceArchives = invoiceArchives,
+            cashierProductsById = cashierProductsById,
             onDismiss = { selectedGroupKey = null }
         )
     }
@@ -720,387 +712,5 @@ private fun PbfSourceRow(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
-    }
-}
-
-private data class PbfDetailedBatchEntry(
-    val batch: MedicineBatch,
-    val medicineName: String,
-    val manufacturer: String,
-    val barcode: String,
-    val rackLocation: String,
-    val unit: String,
-    val unitPrice: Long
-)
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun PbfMedicineDetailSheet(
-    group: MedicinePbfGroup,
-    selectedSupplierName: String?,
-    medicines: List<Medicine>,
-    onDismiss: () -> Unit
-) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val selectedSupKey = remember(selectedSupplierName) {
-        selectedSupplierName?.let { MedicineMatcher.normalizeSupplierKey(it).ifBlank { it.trim().lowercase() } }
-    }
-
-    val matchingMedicines = remember(group.key, medicines) {
-        medicines.filter { med ->
-            val cat = BatchFefoHelper.normalizeCategory(med.category, med.name)
-            MedicineMatcher.canonicalGroupKey(med.name, cat) == group.key
-        }
-    }
-
-    val batchesBySupplierKey = remember(matchingMedicines) {
-        val map = LinkedHashMap<String, MutableList<PbfDetailedBatchEntry>>()
-        for (med in matchingMedicines) {
-            val activeBatches = BatchFefoHelper.normalizeBatches(med)
-            for (batch in activeBatches) {
-                val rawSup = batch.supplierName.trim()
-                    .ifBlank { med.supplierName.trim() }
-                    .ifBlank { "PBF Umum" }
-                val supKey = MedicineMatcher.normalizeSupplierKey(rawSup).ifBlank { "pbf umum" }
-                val price = if (batch.buyPrice > 0L) batch.buyPrice else med.buyPrice
-                map.getOrPut(supKey) { mutableListOf() }.add(
-                    PbfDetailedBatchEntry(
-                        batch = batch,
-                        medicineName = med.name,
-                        manufacturer = med.manufacturer.trim(),
-                        barcode = med.barcode.trim(),
-                        rackLocation = med.rackLocation.trim(),
-                        unit = med.unit.ifBlank { group.unit },
-                        unitPrice = price
-                    )
-                )
-            }
-        }
-        map.values.forEach { entries ->
-            entries.sortBy { it.batch.expiryDateMillis }
-        }
-        map
-    }
-
-    val (primarySources, otherSources) = remember(group.pbfSources, selectedSupKey) {
-        if (selectedSupKey == null) {
-            group.pbfSources to emptyList()
-        } else {
-            val matching = group.pbfSources.filter {
-                MedicineMatcher.normalizeSupplierKey(it.supplierName).ifBlank { it.supplierName.trim().lowercase() } == selectedSupKey
-            }
-            val others = group.pbfSources.filter {
-                MedicineMatcher.normalizeSupplierKey(it.supplierName).ifBlank { it.supplierName.trim().lowercase() } != selectedSupKey
-            }
-            matching to others
-        }
-    }
-
-    val displayedStock = if (selectedSupKey != null) {
-        primarySources.sumOf { it.totalStock }
-    } else {
-        group.totalStock
-    }
-
-    val totalValuation = remember(primarySources, batchesBySupplierKey) {
-        primarySources.sumOf { src ->
-            val supKey = MedicineMatcher.normalizeSupplierKey(src.supplierName).ifBlank { src.supplierName.trim().lowercase() }
-            val entries = batchesBySupplierKey[supKey].orEmpty()
-            if (entries.isNotEmpty()) {
-                entries.sumOf { it.batch.stock.toLong() * it.unitPrice.coerceAtLeast(0L) }
-            } else {
-                src.totalStock.toLong() * src.latestBuyPrice.coerceAtLeast(0L)
-            }
-        }
-    }
-
-    val uniqueManufacturers = remember(primarySources, matchingMedicines) {
-        val set = LinkedHashSet<String>()
-        primarySources.mapNotNull { it.manufacturer.takeIf { m -> m.isNotBlank() } }.forEach { m ->
-            m.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { set.add(it) }
-        }
-        if (set.isEmpty()) {
-            matchingMedicines.mapNotNull { it.manufacturer.trim().takeIf { m -> m.isNotBlank() } }.forEach { set.add(it) }
-        }
-        set.joinToString(", ").ifBlank { "Belum tercatat" }
-    }
-
-    val uniqueRacks = remember(primarySources, matchingMedicines) {
-        val set = LinkedHashSet<String>()
-        primarySources.mapNotNull { it.rackLocation.takeIf { r -> r.isNotBlank() } }.forEach { r ->
-            r.split(",").map { it.trim() }.filter { it.isNotBlank() }.forEach { set.add(it) }
-        }
-        if (set.isEmpty()) {
-            matchingMedicines.mapNotNull { it.rackLocation.trim().takeIf { r -> r.isNotBlank() } }.forEach { set.add(it) }
-        }
-        set.joinToString(", ").ifBlank { "-" }
-    }
-
-    val uniqueBarcodes = remember(matchingMedicines) {
-        matchingMedicines.mapNotNull { it.barcode.trim().takeIf { b -> b.isNotBlank() } }
-            .distinct()
-            .joinToString(", ")
-            .ifBlank { "-" }
-    }
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        shape = IosSheetShape,
-        containerColor = MaterialTheme.colorScheme.surface,
-        scrimColor = Color.Black.copy(alpha = 0.36f),
-        dragHandle = { IosSheetDragHandle() }
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
-                .testTag("pbf_medicine_detail_sheet"),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            IosSheetHeader(
-                title = group.medicineName,
-                subtitle = "${group.genericName} • ${group.category}",
-                onDismiss = onDismiss,
-                leadingIcon = {
-                    Icon(
-                        painter = painterResource(R.drawable.ic_medication),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                }
-            )
-
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = PbfRowShape,
-                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (selectedSupplierName != null) {
-                                "STOK DARI $selectedSupplierName".uppercase()
-                            } else {
-                                "TOTAL STOK GUDANG (${group.pbfCount} PBF)"
-                            },
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        StockStatusPill(
-                            stock = displayedStock,
-                            minStock = if (selectedSupplierName != null) 0 else group.minStock,
-                            unit = group.unit
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Text(
-                            text = "Stok: $displayedStock ${group.unit}",
-                            style = MonoLabelMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = "Min. Gudang: ${group.minStock} ${group.unit}",
-                            style = MonoLabelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (totalValuation > 0L) {
-                        Text(
-                            text = "Estimasi nilai stok: ${Formatters.formatRupiah(totalValuation)}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            IosGroupedSection(header = "Identitas & Lokasi Barang") {
-                PbfDetailInfoRow(label = "Pabrik / Prinsipal", value = uniqueManufacturers, emphasize = true)
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                PbfDetailInfoRow(label = "Kategori & Satuan", value = "${group.category} • ${group.unit}")
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                PbfDetailInfoRow(label = "Lokasi Rak", value = uniqueRacks)
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-                PbfDetailInfoRow(label = "Barcode SKU", value = uniqueBarcodes)
-            }
-
-            IosGroupedSection(
-                header = if (selectedSupplierName != null) {
-                    "Rincian Batch & Harga dari $selectedSupplierName"
-                } else {
-                    "Rincian per PBF & Batch FEFO"
-                }
-            ) {
-                primarySources.forEachIndexed { idx, source ->
-                    val supKey = MedicineMatcher.normalizeSupplierKey(source.supplierName)
-                        .ifBlank { source.supplierName.trim().lowercase() }
-                    val entries = batchesBySupplierKey[supKey].orEmpty()
-                    PbfDetailSourceBlock(
-                        source = source,
-                        batchEntries = entries
-                    )
-                    if (idx < primarySources.lastIndex) {
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                    }
-                }
-            }
-
-            if (otherSources.isNotEmpty()) {
-                IosGroupedSection(header = "PBF Lain untuk Obat Ini (${otherSources.size})") {
-                    otherSources.forEachIndexed { idx, source ->
-                        val supKey = MedicineMatcher.normalizeSupplierKey(source.supplierName)
-                            .ifBlank { source.supplierName.trim().lowercase() }
-                        PbfDetailSourceBlock(
-                            source = source,
-                            batchEntries = batchesBySupplierKey[supKey].orEmpty()
-                        )
-                        if (idx < otherSources.lastIndex) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PbfDetailInfoRow(
-    label: String,
-    value: String,
-    emphasize: Boolean = false
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(0.42f)
-        )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.bodyMedium,
-            fontWeight = if (emphasize) FontWeight.Bold else FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.weight(0.58f)
-        )
-    }
-}
-
-@Composable
-private fun PbfDetailSourceBlock(
-    source: PbfSourceBreakdown,
-    batchEntries: List<PbfDetailedBatchEntry>
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = source.supplierName,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold
-                )
-                val meta = buildString {
-                    if (source.manufacturer.isNotBlank()) {
-                        append("Pabrik: ${source.manufacturer} • ")
-                    }
-                    append("Harga Beli: ${source.formattedBuyPrice}")
-                }
-                Text(
-                    text = meta,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Surface(
-                shape = PbfBadgeShape,
-                color = if (source.totalStock > 0) ApotekStatusColors.SafeBg else ApotekStatusColors.DangerBg
-            ) {
-                Text(
-                    text = "${source.totalStock} ${source.unit}",
-                    style = MonoLabelMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = if (source.totalStock > 0) ApotekStatusColors.Safe else ApotekStatusColors.Danger,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            }
-        }
-
-        if (batchEntries.isEmpty()) {
-            Text(
-                text = source.batchesSummary,
-                style = MonoLabelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        } else {
-            batchEntries.forEach { entry ->
-                val dLeft = Formatters.daysUntilExpiry(entry.batch.expiryDateMillis)
-                val eStatus = Formatters.getExpiryStatus(entry.batch.expiryDateMillis)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Batch ${entry.batch.batchNumber} • ${entry.batch.stock} ${entry.unit}",
-                            style = MonoLabelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = buildString {
-                                append("ED ${Formatters.formatDateShort(entry.batch.expiryDateMillis)}")
-                                if (entry.unitPrice > 0L) {
-                                    append(" • ${Formatters.formatRupiah(entry.unitPrice)}")
-                                }
-                                if (entry.rackLocation.isNotBlank()) {
-                                    append(" • ${entry.rackLocation}")
-                                }
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    if (eStatus != ExpiryStatus.SAFE) {
-                        Spacer(Modifier.width(6.dp))
-                        ExpiryStatusPill(status = eStatus, daysRemaining = dLeft)
-                    }
-                }
-            }
-        }
     }
 }

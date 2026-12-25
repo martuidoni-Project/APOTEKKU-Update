@@ -2104,8 +2104,11 @@ private fun InvoiceExpiryDatePickerDialog(
 
 private fun createTempInvoiceUri(context: Context, cleanExisting: Boolean = true): Uri {
     val dir = File(context.cacheDir, "invoices").apply { mkdirs() }
-    if (cleanExisting) {
-        dir.listFiles()?.forEach { it.delete() }
+    val staleCutoff = System.currentTimeMillis() - 30L * 60L * 1000L
+    dir.listFiles()?.forEach { file ->
+        if (cleanExisting || file.lastModified() < staleCutoff) {
+            file.delete()
+        }
     }
     val file = File(dir, "faktur_${System.currentTimeMillis()}.jpg")
     return FileProvider.getUriForFile(

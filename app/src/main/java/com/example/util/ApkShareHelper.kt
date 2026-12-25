@@ -15,6 +15,8 @@ import androidx.core.content.FileProvider
 import com.example.BuildConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
@@ -216,6 +218,7 @@ object ApkShareHelper {
             output.use { out ->
                 val buffer = ByteArray(COPY_BUFFER_SIZE)
                 while (true) {
+                    currentCoroutineContext().ensureActive()
                     val read = input.read(buffer)
                     if (read <= 0) break
                     out.write(buffer, 0, read)

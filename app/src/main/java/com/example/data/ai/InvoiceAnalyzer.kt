@@ -564,13 +564,16 @@ class InvoiceAnalyzer {
 
                 var sampleSize = 1
                 val longest = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+                if (longest <= 0) {
+                    throw IllegalStateException("Ukuran gambar faktur tidak valid atau file rusak.")
+                }
                 while (longest / sampleSize > maxDim * 2) {
                     sampleSize *= 2
                 }
 
                 val decodeOpts = BitmapFactory.Options().apply {
                     inSampleSize = sampleSize
-                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                    inPreferredConfig = if (enhanceForOcr) Bitmap.Config.ARGB_8888 else Bitmap.Config.RGB_565
                 }
                 val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
                     BitmapFactory.decodeStream(stream, null, decodeOpts)
@@ -586,27 +589,38 @@ class InvoiceAnalyzer {
                     }
                 } ?: 0f
 
-                val scale = (maxDim.toFloat() / maxOf(decoded.width, decoded.height).toFloat()).coerceAtMost(1f)
-                val oriented = if (scale < 1f || rotationDegrees != 0f) {
-                    val matrix = Matrix().apply {
-                        if (scale < 1f) postScale(scale, scale)
-                        if (rotationDegrees != 0f) postRotate(rotationDegrees)
+                val decodedMax = maxOf(decoded.width, decoded.height).coerceAtLeast(1)
+                val scale = (maxDim.toFloat() / decodedMax.toFloat()).coerceAtMost(1f)
+                val oriented = try {
+                    if (scale < 1f || rotationDegrees != 0f) {
+                        val matrix = Matrix().apply {
+                            if (scale < 1f) postScale(scale, scale)
+                            if (rotationDegrees != 0f) postRotate(rotationDegrees)
+                        }
+                        val transformed = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
+                        if (transformed !== decoded) {
+                            decoded.recycle()
+                        }
+                        transformed
+                    } else {
+                        decoded
                     }
-                    val transformed = Bitmap.createBitmap(decoded, 0, 0, decoded.width, decoded.height, matrix, true)
-                    if (transformed !== decoded) {
-                        decoded.recycle()
-                    }
-                    transformed
-                } else {
-                    decoded
+                } catch (e: Throwable) {
+                    if (!decoded.isRecycled) decoded.recycle()
+                    throw e
                 }
 
                 if (enhanceForOcr) {
-                    val enhanced = InvoiceIntelligenceHelper.enhanceBitmapForInvoiceOcr(oriented)
-                    if (enhanced !== oriented) {
-                        oriented.recycle()
+                    try {
+                        val enhanced = InvoiceIntelligenceHelper.enhanceBitmapForInvoiceOcr(oriented)
+                        if (enhanced !== oriented) {
+                            oriented.recycle()
+                        }
+                        enhanced
+                    } catch (e: Throwable) {
+                        if (!oriented.isRecycled) oriented.recycle()
+                        throw e
                     }
-                    enhanced
                 } else {
                     oriented
                 }

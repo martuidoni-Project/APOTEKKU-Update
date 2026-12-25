@@ -15,6 +15,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -281,6 +283,7 @@ class AppUpdateManager(
                             out.use { output ->
                                 val buffer = ByteArray(16 * 1024)
                                 while (true) {
+                                    currentCoroutineContext().ensureActive()
                                     val read = input.read(buffer)
                                     if (read <= 0) break
                                     downloaded += read

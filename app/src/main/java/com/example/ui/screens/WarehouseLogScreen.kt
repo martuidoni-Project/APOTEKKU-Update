@@ -411,7 +411,11 @@ fun WarehouseLogScreen(
                     }
                 }
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(MovementFilter.entries) { itemFilter ->
+                    items(
+                        items = MovementFilter.entries,
+                        key = { it.name },
+                        contentType = { "movement_filter_chip" }
+                    ) { itemFilter ->
                         FilterChip(
                             selected = filter == itemFilter,
                             onClick = { filter = itemFilter },

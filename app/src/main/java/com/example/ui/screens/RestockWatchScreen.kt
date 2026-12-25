@@ -286,7 +286,11 @@ fun RestockWatchScreen(
 
         item(key = "restock_filters", contentType = "restock_filters") {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(RestockWatchFilter.entries) { filter ->
+                items(
+                    items = RestockWatchFilter.entries,
+                    key = { it.name },
+                    contentType = { "restock_filter_chip" }
+                ) { filter ->
                     val count = when (filter) {
                         RestockWatchFilter.ALL -> medicines.size
                         RestockWatchFilter.OUT_OF_STOCK -> outOfStockCount

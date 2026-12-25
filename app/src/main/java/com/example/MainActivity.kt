@@ -42,9 +42,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
@@ -96,6 +93,8 @@ import com.example.data.local.cashier.CashierLocalRepository
 import com.example.data.repository.FirestoreWarehouseRepository
 import com.example.ui.ApotekViewModel
 import com.example.ui.CashierViewModel
+import com.example.ui.components.IosFloatingTabBar
+import com.example.ui.components.IosFloatingTabItem
 import com.example.ui.components.ShareAndSyncSheet
 import com.example.ui.components.WarehouseBadge
 import com.example.ui.screens.AuthScreen
@@ -580,57 +579,29 @@ private fun WarehouseAppShell(
             },
             bottomBar = {
                 if (!useNavRail && !isOnCashier) {
-                    Column {
-                        HorizontalDivider(
-                            thickness = 0.6.dp,
-                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                        )
-                        NavigationBar(
-                            windowInsets = WindowInsets.navigationBars,
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest,
-                            tonalElevation = 0.dp
-                        ) {
-                            tabs.forEach { tab ->
-                                val selected = currentDestination?.hasRoute(tab.route::class) == true
-                                NavigationBarItem(
-                                    selected = selected,
-                                    onClick = { navigateToTab(tab.route) },
-                                    colors = NavigationBarItemDefaults.colors(
-                                        selectedIconColor = MaterialTheme.colorScheme.primary,
-                                        selectedTextColor = MaterialTheme.colorScheme.primary,
-                                        indicatorColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                    ),
-                                    icon = {
-                                        BadgedBox(
-                                            badge = {
-                                                if (tab.badgeCount > 0) {
-                                                    Badge { Text(tab.badgeCount.toString()) }
-                                                }
-                                            }
-                                        ) {
-                                            Icon(
-                                                painter = painterResource(tab.iconRes),
-                                                contentDescription = tab.label
-                                            )
-                                        }
-                                    },
-                                    label = {
-                                        Text(
-                                            text = tab.label,
-                                            fontSize = 11.sp,
-                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                            maxLines = 1,
-                                            softWrap = false,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    },
-                                    modifier = Modifier.testTag(tab.testTag)
-                                )
-                            }
+                    val floatingTabs = remember(tabs) {
+                        tabs.map { tab ->
+                            IosFloatingTabItem(
+                                id = tab.testTag,
+                                label = tab.label,
+                                iconRes = tab.iconRes,
+                                badgeCount = tab.badgeCount,
+                                testTag = tab.testTag
+                            )
                         }
                     }
+                    val activeTabIndex = tabs.indexOfFirst { tab ->
+                        currentDestination?.hasRoute(tab.route::class) == true
+                    }.coerceAtLeast(0)
+
+                    IosFloatingTabBar(
+                        tabs = floatingTabs,
+                        selectedIndex = activeTabIndex,
+                        isDarkTheme = isDarkTheme,
+                        onSelectIndex = { idx ->
+                            tabs.getOrNull(idx)?.let { navigateToTab(it.route) }
+                        }
+                    )
                 }
             }
         ) { innerPadding ->
@@ -919,6 +890,9 @@ private fun WarehouseAppShell(
                                     medicines = uiState.medicines,
                                     invoiceArchives = uiState.invoiceArchives,
                                     priceComparisons = uiState.pbfPriceComparisons,
+                                    cashierProductsById = remember(cashierState.products) {
+                                        cashierState.products.associateBy { it.medicineId }
+                                    },
                                     warehouseName = uiState.activeWarehouse?.name.orEmpty(),
                                     onShowMessage = viewModel::showMessage
                                 )

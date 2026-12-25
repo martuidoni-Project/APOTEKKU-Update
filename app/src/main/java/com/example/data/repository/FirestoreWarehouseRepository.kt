@@ -25,6 +25,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.firestoreSettings
 import com.google.firebase.firestore.persistentCacheSettings
 import com.google.firebase.firestore.snapshots
@@ -32,8 +33,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -154,6 +157,8 @@ class FirestoreWarehouseRepository(
                     snapshot.toObjects(Medicine::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.name.lowercase() }
                 }
+                .distinctUntilChanged()
+                .flowOn(Dispatchers.Default)
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
@@ -179,6 +184,8 @@ class FirestoreWarehouseRepository(
                     snapshot.toObjects(StockMovement::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.timestampMillis }
                 }
+                .distinctUntilChanged()
+                .flowOn(Dispatchers.Default)
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
@@ -204,6 +211,8 @@ class FirestoreWarehouseRepository(
                     snapshot.toObjects(InvoiceArchiveRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.timestampMillis }
                 }
+                .distinctUntilChanged()
+                .flowOn(Dispatchers.Default)
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
                         .filterIsInstance<FirebaseFirestoreException>()
@@ -732,12 +741,17 @@ class FirestoreWarehouseRepository(
         warehouseId: String,
         activeUid: String
     ): List<Medicine> {
+        val query = db.collection("warehouses")
+            .document(warehouseId)
+            .collection("medicines")
+            .whereArrayContains("memberUids", activeUid)
         return try {
-            db.collection("warehouses")
-                .document(warehouseId)
-                .collection("medicines")
-                .whereArrayContains("memberUids", activeUid)
-                .get()
+            // Gunakan cache offline terlebih dahulu karena observeMedicines sudah aktif menyinkronkan katalog.
+            val cached = runCatching { query.get(Source.CACHE).await() }.getOrNull()
+            if (cached != null && !cached.isEmpty) {
+                return cached.toObjects(Medicine::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            }
+            query.get(Source.DEFAULT)
                 .await()
                 .toObjects(Medicine::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
         } catch (e: CancellationException) {
@@ -874,6 +888,25 @@ class FirestoreWarehouseRepository(
                             updateMap["hasCustomRetailPrice"] = normalizedMed.hasCustomRetailPrice
                             updateMap["pricingUpdatedAtMillis"] = normalizedMed.pricingUpdatedAtMillis.coerceAtLeast(0L)
                         }
+                        val hasIncomingPbfDiscount = normalizedMed.pbfDiscountUpdatedAtMillis > 0L
+                        val safePbfStatus = when (normalizedMed.pbfDiscountStatus.uppercase()) {
+                            "DISCOUNTED", "NO_DISCOUNT", "UNRECORDED" -> normalizedMed.pbfDiscountStatus.uppercase()
+                            else -> "UNRECORDED"
+                        }
+                        val safePbfDiscPct = if (safePbfStatus == "DISCOUNTED") {
+                            normalizedMed.pbfDiscountPercent.coerceIn(0.0, 95.0)
+                        } else {
+                            0.0
+                        }
+                        val safePbfHna = normalizedMed.pbfHnaPerUnit.coerceIn(0L, 1_000_000_000L)
+                        val safePbfSupplier = normalizedMed.pbfDiscountSupplier.trim().ifBlank { normalizedMed.supplierName }.take(100)
+                        if (hasIncomingPbfDiscount) {
+                            updateMap["pbfDiscountStatus"] = safePbfStatus
+                            updateMap["pbfDiscountPercent"] = safePbfDiscPct
+                            updateMap["pbfHnaPerUnit"] = safePbfHna
+                            updateMap["pbfDiscountSupplier"] = safePbfSupplier
+                            updateMap["pbfDiscountUpdatedAtMillis"] = normalizedMed.pbfDiscountUpdatedAtMillis.coerceAtLeast(0L)
+                        }
                         tx.update(existingRef, updateMap)
                         val addedDelta = batchAdded.totalStock - liveMed.stock
                         if (addedDelta != 0) {
@@ -915,6 +948,11 @@ class FirestoreWarehouseRepository(
                             retailSellPrice = if (normalizedMed.pricingUpdatedAtMillis > 0L) normalizedMed.retailSellPrice else liveMed.retailSellPrice,
                             hasCustomRetailPrice = if (normalizedMed.pricingUpdatedAtMillis > 0L) normalizedMed.hasCustomRetailPrice else liveMed.hasCustomRetailPrice,
                             pricingUpdatedAtMillis = if (normalizedMed.pricingUpdatedAtMillis > 0L) normalizedMed.pricingUpdatedAtMillis else liveMed.pricingUpdatedAtMillis,
+                            pbfDiscountStatus = if (hasIncomingPbfDiscount) safePbfStatus else liveMed.pbfDiscountStatus,
+                            pbfDiscountPercent = if (hasIncomingPbfDiscount) safePbfDiscPct else liveMed.pbfDiscountPercent,
+                            pbfHnaPerUnit = if (hasIncomingPbfDiscount) safePbfHna else liveMed.pbfHnaPerUnit,
+                            pbfDiscountSupplier = if (hasIncomingPbfDiscount) safePbfSupplier else liveMed.pbfDiscountSupplier,
+                            pbfDiscountUpdatedAtMillis = if (hasIncomingPbfDiscount) normalizedMed.pbfDiscountUpdatedAtMillis else liveMed.pbfDiscountUpdatedAtMillis,
                             memberUids = safeMembers,
                             updatedByUid = activeUid
                         )
@@ -997,6 +1035,25 @@ class FirestoreWarehouseRepository(
                         editMap["hasCustomRetailPrice"] = normalizedMed.hasCustomRetailPrice
                         editMap["pricingUpdatedAtMillis"] = normalizedMed.pricingUpdatedAtMillis.coerceAtLeast(0L)
                     }
+                    val hasIncomingPbfDiscount = normalizedMed.pbfDiscountUpdatedAtMillis > 0L
+                    val safePbfStatus = when (normalizedMed.pbfDiscountStatus.uppercase()) {
+                        "DISCOUNTED", "NO_DISCOUNT", "UNRECORDED" -> normalizedMed.pbfDiscountStatus.uppercase()
+                        else -> "UNRECORDED"
+                    }
+                    val safePbfDiscPct = if (safePbfStatus == "DISCOUNTED") {
+                        normalizedMed.pbfDiscountPercent.coerceIn(0.0, 95.0)
+                    } else {
+                        0.0
+                    }
+                    val safePbfHna = normalizedMed.pbfHnaPerUnit.coerceIn(0L, 1_000_000_000L)
+                    val safePbfSupplier = normalizedMed.pbfDiscountSupplier.trim().ifBlank { normalizedMed.supplierName }.take(100)
+                    if (hasIncomingPbfDiscount) {
+                        editMap["pbfDiscountStatus"] = safePbfStatus
+                        editMap["pbfDiscountPercent"] = safePbfDiscPct
+                        editMap["pbfHnaPerUnit"] = safePbfHna
+                        editMap["pbfDiscountSupplier"] = safePbfSupplier
+                        editMap["pbfDiscountUpdatedAtMillis"] = normalizedMed.pbfDiscountUpdatedAtMillis.coerceAtLeast(0L)
+                    }
                     tx.update(docRef, editMap)
                     val delta = batchSync.totalStock - oldMed.stock
                     if (delta != 0) {
@@ -1020,7 +1077,12 @@ class FirestoreWarehouseRepository(
                         stock = batchSync.totalStock,
                         batchNumber = batchSync.primaryBatchNumber,
                         expiryDateMillis = batchSync.primaryExpiryMillis,
-                        batches = batchSync.batches
+                        batches = batchSync.batches,
+                        pbfDiscountStatus = if (hasIncomingPbfDiscount) safePbfStatus else oldMed.pbfDiscountStatus,
+                        pbfDiscountPercent = if (hasIncomingPbfDiscount) safePbfDiscPct else oldMed.pbfDiscountPercent,
+                        pbfHnaPerUnit = if (hasIncomingPbfDiscount) safePbfHna else oldMed.pbfHnaPerUnit,
+                        pbfDiscountSupplier = if (hasIncomingPbfDiscount) safePbfSupplier else oldMed.pbfDiscountSupplier,
+                        pbfDiscountUpdatedAtMillis = if (hasIncomingPbfDiscount) normalizedMed.pbfDiscountUpdatedAtMillis else oldMed.pbfDiscountUpdatedAtMillis
                     )
                 }.await()
                 Result.success(savedMed)

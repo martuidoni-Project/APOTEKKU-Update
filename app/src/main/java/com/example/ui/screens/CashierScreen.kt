@@ -109,6 +109,15 @@ fun CashierScreen(
     }.collectAsStateWithLifecycle()
 
     var searchQuery by remember { mutableStateOf("") }
+    var debouncedSearchQuery by remember { mutableStateOf("") }
+    LaunchedEffect(searchQuery) {
+        if (searchQuery.isBlank()) {
+            debouncedSearchQuery = ""
+        } else {
+            kotlinx.coroutines.delay(120)
+            debouncedSearchQuery = searchQuery
+        }
+    }
     var selectedCategory by remember { mutableStateOf(FILTER_ALL) }
     var activeSubTab by remember { mutableIntStateOf(0) } // 0 = Kasir, 1 = Riwayat, 2 = Rekap & Printer
     var showBarcodeScanner by remember { mutableStateOf(false) }
@@ -190,9 +199,9 @@ fun CashierScreen(
         set.toList()
     }
 
-    val filteredProducts by remember(uiState.products, searchQuery, selectedCategory, cartMedicineIds) {
+    val filteredProducts by remember(uiState.products, debouncedSearchQuery, selectedCategory, cartMedicineIds) {
         derivedStateOf {
-            val prepared = MedicineMatcher.prepareSearchQuery(searchQuery)
+            val prepared = MedicineMatcher.prepareSearchQuery(debouncedSearchQuery)
             uiState.products.filter { product ->
                 val catOk = when (selectedCategory) {
                     FILTER_ALL -> true
@@ -267,7 +276,11 @@ fun CashierScreen(
                                     contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    items(categories) { cat ->
+                                    items(
+                                        items = categories,
+                                        key = { it },
+                                        contentType = { "cashier_category_chip" }
+                                    ) { cat ->
                                         val label = if (cat == FILTER_IN_CART) {
                                             "Keranjang (${uiState.cartItemCount})"
                                         } else {
