@@ -18,6 +18,7 @@ import com.example.data.remote.MultiScanOutItem
 import com.example.data.remote.StockMovement
 import com.example.data.remote.StockOpnameEntry
 import com.example.data.remote.Warehouse
+import com.example.data.remote.toFriendlyIndonesianMessage
 import com.example.data.repository.FirestoreWarehouseRepository
 import com.example.data.repository.MovementCleanupMode
 import com.example.util.ApkShareHelper
@@ -157,7 +158,7 @@ class ApotekViewModel(
             _bootstrapDone.value = false
             val res = repository.bootstrapUserWarehouse(currentUserId, currentUserName)
             res.onFailure { err ->
-                _snackbar.value = err.localizedMessage ?: "Gagal menyiapkan gudang cloud"
+                _snackbar.value = err.toFriendlyIndonesianMessage("Gagal menyiapkan gudang cloud")
             }
             _bootstrapDone.value = true
         }
@@ -177,7 +178,7 @@ class ApotekViewModel(
                 if (firestoreError == null && error is CancellationException) throw error
                 val rootError = firestoreError ?: error
                 Log.w(TAG, errorLabel, rootError)
-                emit(SyncStreamResult.Error(rootError.message ?: errorLabel))
+                emit(SyncStreamResult.Error(rootError.toFriendlyIndonesianMessage(errorLabel)))
             }
 
     private val activeWarehouseIdFlow: Flow<SyncStreamResult<String>> = _retrySignal
@@ -879,7 +880,7 @@ class ApotekViewModel(
                 _snackbar.value = "Terhubung realtime ke $whName"
                 onJoined()
             }.onFailure { err ->
-                _snackbar.value = err.localizedMessage ?: "Gagal bergabung ke gudang"
+                _snackbar.value = err.toFriendlyIndonesianMessage("Gagal bergabung ke gudang")
             }
             _isJoiningWarehouse.value = false
         }
@@ -893,7 +894,7 @@ class ApotekViewModel(
             res.onSuccess {
                 _snackbar.value = "Beralih ke gudang pribadi Anda"
             }.onFailure { err ->
-                _snackbar.value = err.localizedMessage ?: "Gagal beralih ke gudang pribadi"
+                _snackbar.value = err.toFriendlyIndonesianMessage("Gagal beralih ke gudang pribadi")
             }
             _isJoiningWarehouse.value = false
         }
@@ -905,7 +906,7 @@ class ApotekViewModel(
             _isSharingApk.value = true
             val res = ApkShareHelper.prepareAndShareApk(appContext)
             res.onFailure { err ->
-                _snackbar.value = err.localizedMessage ?: "Gagal menyiapkan file APK untuk dibagikan"
+                _snackbar.value = err.toFriendlyIndonesianMessage("Gagal menyiapkan file APK untuk dibagikan")
             }
             _isSharingApk.value = false
         }
@@ -1123,7 +1124,7 @@ class ApotekViewModel(
                 _snackbar.value = "Berhasil menambah stok $count jenis obat dari faktur $invoiceNumber"
                 onSuccess()
             }.onFailure { err ->
-                _snackbar.value = err.localizedMessage ?: "Gagal memproses faktur ke gudang"
+                _snackbar.value = err.toFriendlyIndonesianMessage("Gagal memproses faktur ke gudang")
             }
         }
     }
@@ -1296,7 +1297,7 @@ class ApotekViewModel(
                 }
                 onSuccess(saved)
             }.onFailure { err ->
-                _snackbar.value = err.localizedMessage ?: "Gagal menyimpan data obat"
+                _snackbar.value = err.toFriendlyIndonesianMessage("Gagal menyimpan data obat")
             }
         }
     }
@@ -1334,7 +1335,7 @@ class ApotekViewModel(
                     notifier.notifyLowStock(listOf(updated))
                 }
             }.onFailure { err ->
-                _snackbar.value = err.localizedMessage ?: "Gagal memperbarui stok obat"
+                _snackbar.value = err.toFriendlyIndonesianMessage("Gagal memperbarui stok obat")
             }
         }
     }
@@ -1369,7 +1370,7 @@ class ApotekViewModel(
                     "Batch $batchNumber (${updated.name}) ditarik. Sisa total ${updated.stock} ${updated.unit}"
                 }
             }.onFailure { err ->
-                _snackbar.value = err.localizedMessage ?: "Gagal menarik batch kadaluarsa"
+                _snackbar.value = err.toFriendlyIndonesianMessage("Gagal menarik batch kadaluarsa")
             }
         }
     }
@@ -1381,7 +1382,7 @@ class ApotekViewModel(
             res.onSuccess {
                 _snackbar.value = "${medicine.name} dihapus dari gudang"
             }.onFailure { err ->
-                _snackbar.value = err.localizedMessage ?: "Gagal menghapus obat"
+                _snackbar.value = err.toFriendlyIndonesianMessage("Gagal menghapus obat")
             }
         }
     }
@@ -1406,7 +1407,7 @@ class ApotekViewModel(
                     "Berhasil menghapus $deleted riwayat mutasi lama dari Firebase"
                 }
             }.onFailure { err ->
-                _snackbar.value = err.localizedMessage ?: "Gagal membersihkan riwayat mutasi lama"
+                _snackbar.value = err.toFriendlyIndonesianMessage("Gagal membersihkan riwayat mutasi lama")
             }
             _isCleaningMovements.value = false
         }
@@ -1445,7 +1446,7 @@ class ApotekViewModel(
                 }
                 onComplete()
             }.onFailure { err ->
-                _snackbar.value = err.localizedMessage ?: "Gagal menyimpan hasil Stock Opname"
+                _snackbar.value = err.toFriendlyIndonesianMessage("Gagal menyimpan hasil Stock Opname")
             }
             _isBatchSaving.value = false
         }
@@ -1484,7 +1485,7 @@ class ApotekViewModel(
                 }
                 onComplete()
             }.onFailure { err ->
-                _snackbar.value = err.localizedMessage ?: "Gagal memproses pengeluaran multi-item"
+                _snackbar.value = err.toFriendlyIndonesianMessage("Gagal memproses pengeluaran multi-item")
             }
             _isBatchSaving.value = false
         }
@@ -1509,7 +1510,7 @@ class ApotekViewModel(
                     "Faktur ${invoice.invoiceNumber} diubah ke Belum Lunas"
                 }
             }.onFailure { err ->
-                _snackbar.value = err.localizedMessage ?: "Gagal memperbarui status pembayaran faktur"
+                _snackbar.value = err.toFriendlyIndonesianMessage("Gagal memperbarui status pembayaran faktur")
             }
         }
     }

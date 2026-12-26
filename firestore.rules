@@ -38,8 +38,8 @@ service cloud.firestore {
     }
 
     function isWarehouseMemberDoc(warehouseId) {
-      return exists(/databases/$(database)/documents/warehouses/$(warehouseId)) &&
-             (request.auth.uid in get(/databases/$(database)/documents/warehouses/$(warehouseId)).data.memberUids);
+      let doc = get(/databases/$(database)/documents/warehouses/$(warehouseId));
+      return doc != null && (request.auth.uid in doc.data.memberUids);
     }
 
     function isValidUserConfig(data) {

@@ -36,6 +36,10 @@ internal object FirestoreWarehouseMappers {
         return raw?.trim().orEmpty().ifBlank { fallback }.take(80)
     }
 
+    fun safePercent(raw: Double, maxPercent: Double = 95.0): Double {
+        return if (raw.isFinite()) raw.coerceIn(0.0, maxPercent) else 0.0
+    }
+
     fun generateOrderedMovementId(timestampMs: Long = System.currentTimeMillis()): String {
         val reverseTs = (REVERSE_TS_ANCHOR - timestampMs).coerceAtLeast(0L)
         val suffix = UUID.randomUUID().toString().replace("-", "").take(6)
@@ -85,9 +89,9 @@ internal object FirestoreWarehouseMappers {
         if (med.pricingUpdatedAtMillis > 0L) {
             map["sellPrice"] = med.sellPrice.coerceIn(0L, 1_000_000_000L)
             map["hasCustomSellPrice"] = med.hasCustomSellPrice
-            map["buyDiscountPercent"] = med.buyDiscountPercent.coerceIn(0.0, 95.0)
+            map["buyDiscountPercent"] = safePercent(med.buyDiscountPercent, 95.0)
             map["includeTax11"] = med.includeTax11
-            map["marginPercent"] = med.marginPercent.coerceIn(0.0, 500.0)
+            map["marginPercent"] = safePercent(med.marginPercent, 500.0)
             map["unitsPerPack"] = med.unitsPerPack.coerceIn(1, 5000)
             map["retailUnitName"] = med.retailUnitName.trim().ifBlank { "Strip" }.take(24)
             map["retailSellPrice"] = med.retailSellPrice.coerceIn(0L, 1_000_000_000L)
@@ -101,7 +105,7 @@ internal object FirestoreWarehouseMappers {
                 else -> "UNRECORDED"
             }
             map["pbfDiscountStatus"] = safeStatus
-            map["pbfDiscountPercent"] = if (safeStatus == "DISCOUNTED") med.pbfDiscountPercent.coerceIn(0.0, 95.0) else 0.0
+            map["pbfDiscountPercent"] = if (safeStatus == "DISCOUNTED") safePercent(med.pbfDiscountPercent, 95.0) else 0.0
             map["pbfHnaPerUnit"] = med.pbfHnaPerUnit.coerceIn(0L, 1_000_000_000L)
             map["pbfDiscountSupplier"] = med.pbfDiscountSupplier.trim().take(100)
             map["pbfDiscountUpdatedAtMillis"] = med.pbfDiscountUpdatedAtMillis.coerceAtLeast(0L)
@@ -164,8 +168,9 @@ internal object FirestoreWarehouseMappers {
         if (hnaPerUnit > 0L) {
             map["hnaPerUnit"] = hnaPerUnit.coerceIn(0L, 1_000_000_000L)
         }
-        if (discountPercent > 0.0) {
-            map["discountPercent"] = discountPercent.coerceIn(0.0, 95.0)
+        val cleanDiscount = safePercent(discountPercent, 95.0)
+        if (cleanDiscount > 0.0) {
+            map["discountPercent"] = cleanDiscount
         }
         if (bonusQuantity > 0) {
             map["bonusQuantity"] = bonusQuantity.coerceIn(0, 10_000_000)
