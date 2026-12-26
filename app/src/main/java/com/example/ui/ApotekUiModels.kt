@@ -133,6 +133,16 @@ data class ReviewInvoiceLine(
 )
 
 @Immutable
+data class InvoiceIntakeMetadata(
+    val invoiceDateIso: String? = null,
+    val dueDateIso: String? = null,
+    val statedTaxAmount: Long? = null,
+    val statedGrandTotal: Long? = null,
+    val ppnIncludedInLinePrices: Boolean = false,
+    val pageCount: Int = 1
+)
+
+@Immutable
 sealed interface InvoiceScanUiState {
     data object Idle : InvoiceScanUiState
     data class Analyzing(
@@ -148,7 +158,9 @@ sealed interface InvoiceScanUiState {
         val invoiceDateIso: String? = null,
         val dueDateIso: String? = null,
         val crossCheckReport: InvoiceCrossCheckReport? = null,
-        val ppnIncludedInLinePrices: Boolean? = null
+        val ppnIncludedInLinePrices: Boolean? = null,
+        val statedTaxAmount: Long? = null,
+        val statedGrandTotal: Long? = null
     ) : InvoiceScanUiState
     data class Error(val message: String, val previewBitmap: Bitmap? = null) : InvoiceScanUiState
 }

@@ -102,6 +102,7 @@ fun WarehouseLogScreen(
     hasMoreInvoices: Boolean = false,
     isLoadingMoreInvoices: Boolean = false,
     onLoadMoreInvoices: () -> Unit = {},
+    onToggleInvoicePaid: ((InvoiceArchiveRecord) -> Unit)? = null,
     onShowMessage: (String) -> Unit = {}
 ) {
     var filter by remember { mutableStateOf(MovementFilter.ALL) }
@@ -655,6 +656,7 @@ fun WarehouseLogScreen(
             hasMoreInvoices = hasMoreInvoices,
             isLoadingMoreInvoices = isLoadingMoreInvoices,
             onLoadMoreInvoices = onLoadMoreInvoices,
+            onToggleInvoicePaid = onToggleInvoicePaid,
             onDismiss = { showArchiveSheet = false }
         )
     }

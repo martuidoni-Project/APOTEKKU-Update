@@ -157,7 +157,11 @@ fun ExpiryMonitorScreen(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            items(ExpiryFilter.entries, key = { it.name }) { filter ->
+            items(
+                items = ExpiryFilter.entries,
+                key = { it.name },
+                contentType = { "expiry_filter_chip" }
+            ) { filter ->
                 FilterChip(
                     selected = selectedFilter == filter,
                     onClick = { selectedFilter = filter },

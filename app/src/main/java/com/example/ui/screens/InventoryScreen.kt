@@ -120,7 +120,12 @@ fun InventoryScreen(
     onAnalyzeInvoicePhotos: (List<Uri>) -> Unit = { uris -> uris.firstOrNull()?.let(onAnalyzeInvoicePhoto) },
     onAppendInvoicePhotos: (List<Uri>) -> Unit = {},
     onRetryInvoiceScan: () -> Unit = {},
-    onConfirmInvoiceIntake: (invoiceNumber: String, supplierName: String, lines: List<ReviewInvoiceLine>) -> Unit,
+    onConfirmInvoiceIntake: (
+        invoiceNumber: String,
+        supplierName: String,
+        lines: List<ReviewInvoiceLine>,
+        metadata: com.example.ui.InvoiceIntakeMetadata
+    ) -> Unit,
     onResetInvoiceScan: () -> Unit,
     onAnalyzePackagePhoto: (Uri) -> Unit = {},
     onAnalyzeSecondPackageSide: (Uri) -> Unit = {},
@@ -512,7 +517,11 @@ fun InventoryScreen(
             // Stock Filter Chips
             item(key = "stock_filters", contentType = "filter_row") {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(InventoryFilter.entries, key = { it.name }) { filter ->
+                    items(
+                        items = InventoryFilter.entries,
+                        key = { it.name },
+                        contentType = { "inventory_stock_filter_chip" }
+                    ) { filter ->
                         val count = when (filter) {
                             InventoryFilter.ALL -> displayItems.size
                             InventoryFilter.LOW_STOCK -> lowCount
@@ -530,7 +539,11 @@ fun InventoryScreen(
             // Category Filter Chips
             item(key = "category_filters", contentType = "filter_row") {
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(categories, key = { it }) { category ->
+                    items(
+                        items = categories,
+                        key = { it },
+                        contentType = { "inventory_category_chip" }
+                    ) { category ->
                         FilterChip(
                             selected = selectedCategory == category,
                             onClick = { selectedCategory = category },
@@ -649,8 +662,8 @@ fun InventoryScreen(
             onPhotosSelected = onAnalyzeInvoicePhotos,
             onAppendInvoicePhotos = onAppendInvoicePhotos,
             onRetryAnalyze = onRetryInvoiceScan,
-            onConfirmIntake = { inv, sup, lines ->
-                onConfirmInvoiceIntake(inv, sup, lines)
+            onConfirmIntake = { inv, sup, lines, metadata ->
+                onConfirmInvoiceIntake(inv, sup, lines, metadata)
                 showInvoiceSheet = false
             },
             onReset = onResetInvoiceScan,

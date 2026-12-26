@@ -52,7 +52,10 @@ data class MedicineBatch(
     val expiryDateMillis: Long = System.currentTimeMillis(),
     val stock: Int = 0,
     val supplierName: String = "",
-    val buyPrice: Long = 0L
+    val buyPrice: Long = 0L,
+    val invoiceNumber: String = "",
+    val invoiceDateIso: String = "",
+    val dueDateIso: String = ""
 )
 
 @Immutable
@@ -134,7 +137,10 @@ data class InvoiceIntakeRequestItem(
     val retailUnitsPerPack: Int = 1,
     val retailUnitName: String = "Strip",
     val updateCashierTaxMode: Boolean = false,
-    val cashierIncludeTax11: Boolean = true
+    val cashierIncludeTax11: Boolean = true,
+    val bonusQuantity: Int = 0,
+    val lineTotalPrinted: Long = 0L,
+    val priceIncludesPpn: Boolean = false
 )
 
 @Immutable
@@ -148,7 +154,12 @@ data class InvoiceArchiveLine(
     val buyPrice: Long = 0L,
     val batchNumber: String = "",
     val manufacturer: String = "",
-    val expiryDateMillis: Long = 0L
+    val expiryDateMillis: Long = 0L,
+    val hnaPerUnit: Long = 0L,
+    val discountPercent: Double = 0.0,
+    val bonusQuantity: Int = 0,
+    val lineTotalPrinted: Long = 0L,
+    val priceIncludesPpn: Boolean = false
 )
 
 @Immutable
@@ -164,6 +175,14 @@ data class InvoiceArchiveRecord(
     val totalUnits: Int = 0,
     val totalAmount: Long = 0L,
     val items: List<InvoiceArchiveLine> = emptyList(),
+    val invoiceDateIso: String = "",
+    val dueDateIso: String = "",
+    val statedTaxAmount: Long = 0L,
+    val statedGrandTotal: Long = 0L,
+    val ppnIncludedInLinePrices: Boolean = false,
+    val pageCount: Int = 1,
+    val isPaid: Boolean = false,
+    val paidAtMillis: Long = 0L,
     val actorUid: String = "",
     val actorName: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,

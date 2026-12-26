@@ -586,7 +586,8 @@ class FirestoreWarehouseRepository(
         memberUids: List<String>,
         medicine: Medicine,
         actorUid: String,
-        actorName: String
+        actorName: String,
+        cachedCatalog: List<Medicine>? = null
     ): Result<Medicine> {
         var currentPath = "warehouses/$warehouseId/medicines"
         return try {
@@ -604,7 +605,11 @@ class FirestoreWarehouseRepository(
                 if (it.isBlank()) cleanName else MedicineMatcher.formatCleanDisplayName(it)
             }.take(120)
 
-            val currentCatalog = fetchCatalogMedicines(warehouseId, activeUid)
+            val currentCatalog = if (cachedCatalog != null && cachedCatalog.isNotEmpty()) {
+                cachedCatalog
+            } else {
+                fetchCatalogMedicines(warehouseId, activeUid)
+            }
             val knownSuppliers = currentCatalog
                 .flatMap { listOf(it.supplierName) + it.batches.map { b -> b.supplierName } }
                 .filter { it.isNotBlank() }
@@ -642,7 +647,7 @@ class FirestoreWarehouseRepository(
             if (normalizedMed.id.isBlank()) {
                 val existingByBarcode = currentCatalog.firstOrNull {
                     it.barcode.equals(cleanBarcode, ignoreCase = true)
-                } ?: findMedicineByBarcode(warehouseId, activeUid, cleanBarcode)
+                }
                 if (existingByBarcode != null) {
                     val isSameDrug = MedicineMatcher.findBestMatch(
                         invoiceItemName = normalizedMed.name,
@@ -925,7 +930,8 @@ class FirestoreWarehouseRepository(
         actorName: String,
         newBatchNumber: String? = null,
         newExpiryMillis: Long? = null,
-        newSupplierName: String? = null
+        newSupplierName: String? = null,
+        knownSuppliers: List<String> = emptyList()
     ): Result<Medicine> {
         val docPath = "warehouses/$warehouseId/medicines/$medicineId"
         return try {
@@ -937,9 +943,13 @@ class FirestoreWarehouseRepository(
             val movCol = db.collection("warehouses").document(warehouseId).collection("stock_movements")
             val rawIncomingSupplier = newSupplierName?.trim()?.takeIf { it.isNotBlank() }?.take(100)
             val catalogSuppliers = if (delta >= 0 && rawIncomingSupplier != null) {
-                fetchCatalogMedicines(warehouseId, activeUid)
-                    .flatMap { listOf(it.supplierName) + it.batches.map { b -> b.supplierName } }
-                    .filter { it.isNotBlank() }
+                if (knownSuppliers.isNotEmpty()) {
+                    knownSuppliers
+                } else {
+                    fetchCatalogMedicines(warehouseId, activeUid)
+                        .flatMap { listOf(it.supplierName) + it.batches.map { b -> b.supplierName } }
+                        .filter { it.isNotBlank() }
+                }
             } else {
                 emptyList()
             }
@@ -1133,7 +1143,13 @@ class FirestoreWarehouseRepository(
         supplierName: String,
         items: List<InvoiceIntakeRequestItem>,
         actorUid: String,
-        actorName: String
+        actorName: String,
+        invoiceDateIso: String? = null,
+        dueDateIso: String? = null,
+        statedTaxAmount: Long? = null,
+        statedGrandTotal: Long? = null,
+        ppnIncludedInLinePrices: Boolean = false,
+        pageCount: Int = 1
     ): Result<Int> {
         val colPath = "warehouses/$warehouseId/medicines"
         return try {
@@ -1147,6 +1163,11 @@ class FirestoreWarehouseRepository(
             val movCol = db.collection("warehouses").document(warehouseId).collection("stock_movements")
             val invCol = db.collection("warehouses").document(warehouseId).collection("invoices")
             val cleanInv = invoiceNumber.trim().ifBlank { "BARU" }.take(60)
+            val cleanInvoiceDateIso = invoiceDateIso?.trim().orEmpty().take(20)
+            val cleanDueDateIso = dueDateIso?.trim().orEmpty().take(20)
+            val cleanStatedTax = (statedTaxAmount ?: 0L).coerceAtLeast(0L)
+            val cleanStatedGrandTotal = (statedGrandTotal ?: 0L).coerceAtLeast(0L)
+            val cleanPageCount = pageCount.coerceIn(1, 10)
 
             // Fetch active catalog once so even items without explicit matchedMedicineId
             // are deduplicated by name + dosage + manufacturer (Pabrik) across different PBFs.
@@ -1199,7 +1220,10 @@ class FirestoreWarehouseRepository(
                             incomingBatchNumber = incomingBatch,
                             incomingExpiryMillis = item.expiryDateMillis,
                             incomingSupplierName = newSupplier,
-                            incomingBuyPrice = newBuyPrice
+                            incomingBuyPrice = newBuyPrice,
+                            incomingInvoiceNumber = cleanInv,
+                            incomingInvoiceDateIso = cleanInvoiceDateIso,
+                            incomingDueDateIso = cleanDueDateIso
                         )
 
                         val updateFields = mutableMapOf<String, Any>(
@@ -1332,7 +1356,12 @@ class FirestoreWarehouseRepository(
                                 buyPrice = newBuyPrice,
                                 batchNumber = batchAdded.affectedBatchNumber,
                                 manufacturer = newManufacturer,
-                                expiryDateMillis = item.expiryDateMillis ?: batchAdded.primaryExpiryMillis
+                                expiryDateMillis = item.expiryDateMillis ?: batchAdded.primaryExpiryMillis,
+                                hnaPerUnit = item.pbfHnaPerUnit,
+                                discountPercent = item.pbfDiscountPercent,
+                                bonusQuantity = item.bonusQuantity,
+                                lineTotalPrinted = item.lineTotalPrinted,
+                                priceIncludesPpn = item.priceIncludesPpn
                             )
                         )
                         totalArchiveUnits += item.quantity
@@ -1355,7 +1384,10 @@ class FirestoreWarehouseRepository(
                                 incomingBatchNumber = incomingBatch,
                                 incomingExpiryMillis = item.expiryDateMillis,
                                 incomingSupplierName = cleanSupplier,
-                                incomingBuyPrice = newBuyPrice
+                                incomingBuyPrice = newBuyPrice,
+                                incomingInvoiceNumber = cleanInv,
+                                incomingInvoiceDateIso = cleanInvoiceDateIso,
+                                incomingDueDateIso = cleanDueDateIso
                             )
                             val updatedNewMed = prevNewMed.copy(
                                 stock = batchAdded.totalStock,
@@ -1391,7 +1423,12 @@ class FirestoreWarehouseRepository(
                                     buyPrice = newBuyPrice,
                                     batchNumber = batchAdded.affectedBatchNumber,
                                     manufacturer = updatedNewMed.manufacturer,
-                                    expiryDateMillis = item.expiryDateMillis ?: batchAdded.primaryExpiryMillis
+                                    expiryDateMillis = item.expiryDateMillis ?: batchAdded.primaryExpiryMillis,
+                                    hnaPerUnit = item.pbfHnaPerUnit,
+                                    discountPercent = item.pbfDiscountPercent,
+                                    bonusQuantity = item.bonusQuantity,
+                                    lineTotalPrinted = item.lineTotalPrinted,
+                                    priceIncludesPpn = item.priceIncludesPpn
                                 )
                             )
                             totalArchiveUnits += item.quantity
@@ -1435,7 +1472,10 @@ class FirestoreWarehouseRepository(
                                         expiryDateMillis = fallbackExpiry,
                                         stock = initialQty,
                                         supplierName = cleanSupplier,
-                                        buyPrice = newBuyPrice
+                                        buyPrice = newBuyPrice,
+                                        invoiceNumber = cleanInv,
+                                        invoiceDateIso = cleanInvoiceDateIso,
+                                        dueDateIso = cleanDueDateIso
                                     )
                                 ),
                                 sellPrice = 0L,
@@ -1483,7 +1523,12 @@ class FirestoreWarehouseRepository(
                                     buyPrice = newBuyPrice,
                                     batchNumber = newBatch,
                                     manufacturer = cleanManufacturer,
-                                    expiryDateMillis = fallbackExpiry
+                                    expiryDateMillis = fallbackExpiry,
+                                    hnaPerUnit = item.pbfHnaPerUnit,
+                                    discountPercent = item.pbfDiscountPercent,
+                                    bonusQuantity = item.bonusQuantity,
+                                    lineTotalPrinted = item.lineTotalPrinted,
+                                    priceIncludesPpn = item.priceIncludesPpn
                                 )
                             )
                             totalArchiveUnits += item.quantity
@@ -1506,7 +1551,13 @@ class FirestoreWarehouseRepository(
                             totalArchiveUnits = totalArchiveUnits,
                             totalArchiveAmount = totalArchiveAmount,
                             actorUid = activeUid,
-                            actorName = actorName
+                            actorName = actorName,
+                            invoiceDateIso = cleanInvoiceDateIso,
+                            dueDateIso = cleanDueDateIso,
+                            statedTaxAmount = cleanStatedTax,
+                            statedGrandTotal = cleanStatedGrandTotal,
+                            ppnIncludedInLinePrices = ppnIncludedInLinePrices,
+                            pageCount = cleanPageCount
                         )
                     )
                 }
@@ -1606,6 +1657,37 @@ class FirestoreWarehouseRepository(
         resetManualBuyDiscount = resetManualBuyDiscount
     )
 
+    suspend fun setInvoicePaidStatus(
+        warehouseId: String,
+        invoiceId: String,
+        isPaid: Boolean
+    ): Result<Unit> {
+        val docPath = "warehouses/$warehouseId/invoices/$invoiceId"
+        return try {
+            requireUserId()
+            require(invoiceId.isNotBlank()) { "ID faktur tidak valid." }
+            val paidAt = if (isPaid) System.currentTimeMillis() else 0L
+            db.collection("warehouses")
+                .document(warehouseId)
+                .collection("invoices")
+                .document(invoiceId)
+                .update(
+                    mapOf(
+                        "isPaid" to isPaid,
+                        "paidAtMillis" to paidAt,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteMedicine(warehouseId: String, medicineId: String): Result<Unit> {
         val docPath = "warehouses/$warehouseId/medicines/$medicineId"
         return try {
@@ -1676,7 +1758,12 @@ class FirestoreWarehouseRepository(
         buyPrice: Long,
         batchNumber: String,
         manufacturer: String,
-        expiryDateMillis: Long
+        expiryDateMillis: Long,
+        hnaPerUnit: Long = 0L,
+        discountPercent: Double = 0.0,
+        bonusQuantity: Int = 0,
+        lineTotalPrinted: Long = 0L,
+        priceIncludesPpn: Boolean = false
     ): Map<String, Any> = FirestoreWarehouseMappers.buildInvoiceLineMap(
         medicineId = medicineId,
         medicineName = medicineName,
@@ -1685,7 +1772,12 @@ class FirestoreWarehouseRepository(
         buyPrice = buyPrice,
         batchNumber = batchNumber,
         manufacturer = manufacturer,
-        expiryDateMillis = expiryDateMillis
+        expiryDateMillis = expiryDateMillis,
+        hnaPerUnit = hnaPerUnit,
+        discountPercent = discountPercent,
+        bonusQuantity = bonusQuantity,
+        lineTotalPrinted = lineTotalPrinted,
+        priceIncludesPpn = priceIncludesPpn
     )
 
     private fun generateInviteCode(uid: String): String =

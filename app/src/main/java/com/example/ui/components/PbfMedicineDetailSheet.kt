@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,7 +54,10 @@ import com.example.ui.theme.MonoLabelSmall
 import com.example.util.BatchFefoHelper
 import com.example.util.ExpiryStatus
 import com.example.util.Formatters
+import com.example.util.MatchedInvoiceSourceEntry
 import com.example.util.MedicineMatcher
+import com.example.util.PbfInvoiceProvenanceHelper
+import com.example.util.ResolvedBatchProvenance
 import java.util.Locale
 
 private val DetailRowShape = RoundedCornerShape(14.dp)
@@ -102,13 +106,15 @@ private data class PbfResolvedPricingInfo(
 }
 
 private data class PbfMatchedInvoiceLine(
-    val archiveId: String,
-    val invoiceNumber: String,
-    val supplierName: String,
-    val actorName: String,
-    val timestampMillis: Long,
+    val archive: InvoiceArchiveRecord,
     val line: InvoiceArchiveLine
-)
+) {
+    val archiveId: String get() = archive.id
+    val invoiceNumber: String get() = archive.invoiceNumber.trim()
+    val supplierName: String get() = archive.supplierName.trim().ifBlank { "PBF Umum" }
+    val actorName: String get() = archive.actorName.trim()
+    val timestampMillis: Long get() = archive.timestampMillis
+}
 
 private fun formatPercentLabel(value: Double): String {
     val clean = if (value < 0.0) 0.0 else value
@@ -336,11 +342,7 @@ fun PbfMedicineDetailSheet(
                 if (matchesById || matchesByName) {
                     list.add(
                         PbfMatchedInvoiceLine(
-                            archiveId = archive.id,
-                            invoiceNumber = archive.invoiceNumber.trim(),
-                            supplierName = archive.supplierName.trim().ifBlank { "PBF Umum" },
-                            actorName = archive.actorName.trim(),
-                            timestampMillis = archive.timestampMillis,
+                            archive = archive,
                             line = line
                         )
                     )
@@ -349,6 +351,10 @@ fun PbfMedicineDetailSheet(
         }
         list.sortByDescending { it.timestampMillis }
         list
+    }
+
+    val matchedArchiveEntries = remember(matchedInvoiceLines) {
+        matchedInvoiceLines.map { MatchedInvoiceSourceEntry(archive = it.archive, line = it.line) }
     }
 
     val batchesBySupplierKey = remember(matchingMedicines) {
@@ -704,6 +710,7 @@ fun PbfMedicineDetailSheet(
                     PbfDetailSourceBlock(
                         source = source,
                         batchEntries = entries,
+                        matchedArchiveEntries = matchedArchiveEntries,
                         discountInfo = matchedDiscountInfo
                     )
                     if (idx < primarySources.lastIndex) {
@@ -724,6 +731,7 @@ fun PbfMedicineDetailSheet(
                         PbfDetailSourceBlock(
                             source = source,
                             batchEntries = batchesBySupplierKey[supKey].orEmpty(),
+                            matchedArchiveEntries = matchedArchiveEntries,
                             discountInfo = matchedDiscountInfo
                         )
                         if (idx < otherSources.lastIndex) {
@@ -803,6 +811,7 @@ private fun PbfDetailInfoRow(
 private fun PbfDetailSourceBlock(
     source: PbfSourceBreakdown,
     batchEntries: List<PbfDetailedBatchEntry>,
+    matchedArchiveEntries: List<MatchedInvoiceSourceEntry>,
     discountInfo: PbfResolvedPricingInfo? = null
 ) {
     var visibleBatchCount by remember(source.supplierName) { mutableIntStateOf(INITIAL_VISIBLE_BATCHES) }
@@ -967,6 +976,12 @@ private fun PbfDetailSourceBlock(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
+                    val provenance = remember(entry.batch, matchedArchiveEntries) {
+                        PbfInvoiceProvenanceHelper.resolveForBatch(entry.batch, matchedArchiveEntries)
+                    }
+                    if (provenance != null && provenance.hasInvoiceInfo) {
+                        BatchInvoiceProvenanceChip(provenance = provenance)
+                    }
                 }
             }
             if (remainingBatches > 0) {
@@ -985,24 +1000,70 @@ private fun PbfDetailSourceBlock(
 }
 
 @Composable
+private fun BatchInvoiceProvenanceChip(provenance: ResolvedBatchProvenance) {
+    val dueShort = Formatters.formatIsoDateShort(provenance.dueDateIso)
+    val badgeText = buildString {
+        append(provenance.formattedCompactBadge())
+        if (dueShort.isNotEmpty()) {
+            append(" • TOP ")
+            append(dueShort)
+        }
+    }
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        modifier = Modifier
+            .padding(top = 2.dp)
+            .testTag("pbf_batch_invoice_provenance")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                painter = painterResource(R.drawable.ic_receipt),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(13.dp)
+            )
+            Text(
+                text = badgeText,
+                style = MonoLabelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
 private fun PbfInvoiceHistoryRow(
     matched: PbfMatchedInvoiceLine,
     fallbackUnit: String
 ) {
+    val archive = matched.archive
     val line = matched.line
     val unitLabel = line.unit.ifBlank { fallbackUnit }
     val lineSubtotal = line.quantity.coerceAtLeast(0).toLong() * line.buyPrice.coerceAtLeast(0L)
+    val invoiceDateShort = Formatters.formatIsoDateShort(archive.invoiceDateIso)
+    val dueDateShort = Formatters.formatIsoDateShort(archive.dueDateIso)
+    val inputDateShort = Formatters.formatDateShort(matched.timestampMillis)
 
     Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(3.dp)
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainerLow, RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.Top
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = if (matched.invoiceNumber.isNotBlank()) {
                         "Faktur ${matched.invoiceNumber}"
@@ -1014,37 +1075,93 @@ private fun PbfInvoiceHistoryRow(
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = "${matched.supplierName} • ${Formatters.formatDateShort(matched.timestampMillis)}",
+                    text = matched.supplierName,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Surface(
+                    shape = DetailBadgeShape,
+                    color = ApotekStatusColors.SafeBg
+                ) {
+                    Text(
+                        text = "+${line.quantity} $unitLabel",
+                        style = MonoLabelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = ApotekStatusColors.Safe,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+                if (line.bonusQuantity > 0) {
+                    Surface(
+                        shape = DetailBadgeShape,
+                        color = MaterialTheme.colorScheme.tertiaryContainer
+                    ) {
+                        Text(
+                            text = "+${line.bonusQuantity} bonus",
+                            style = MonoLabelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onTertiaryContainer,
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Invoice dates & page count row
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            if (invoiceDateShort.isNotEmpty()) {
+                Text(
+                    text = "Tgl Faktur: $invoiceDateShort",
+                    style = MonoLabelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            if (dueDateShort.isNotEmpty()) {
+                Text(
+                    text = "Jatuh Tempo: $dueDateShort",
+                    style = MonoLabelSmall,
+                    color = ApotekStatusColors.Warning
+                )
+            }
+            Text(
+                text = "Input: $inputDateShort",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            if (archive.pageCount > 1) {
+                Text(
+                    text = "${archive.pageCount} halaman",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
-            Spacer(Modifier.width(8.dp))
-            Surface(
-                shape = DetailBadgeShape,
-                color = ApotekStatusColors.SafeBg
-            ) {
-                Text(
-                    text = "+${line.quantity} $unitLabel",
-                    style = MonoLabelSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = ApotekStatusColors.Safe,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                )
-            }
         }
 
+        // Line pricing, HNA, discount, PPN, batch & ED
         val priceAndBatch = buildString {
             if (line.buyPrice > 0L) {
-                append("Harga: ${Formatters.formatRupiah(line.buyPrice)}/$unitLabel")
+                append("Harga Beli: ${Formatters.formatRupiah(line.buyPrice)}/$unitLabel")
             }
-            if (line.batchNumber.isNotBlank()) {
+            if (line.hnaPerUnit > 0L) {
                 if (isNotEmpty()) append(" • ")
-                append("Batch: ${line.batchNumber}")
+                append("HNA: ${Formatters.formatRupiah(line.hnaPerUnit)}")
             }
-            if (line.expiryDateMillis > 0L) {
+            if (line.discountPercent > 0.0) {
                 if (isNotEmpty()) append(" • ")
-                append("ED: ${Formatters.formatDateShort(line.expiryDateMillis)}")
+                append("Diskon: ${formatPercentLabel(line.discountPercent)}")
+            }
+            if (line.priceIncludesPpn || archive.ppnIncludedInLinePrices) {
+                if (isNotEmpty()) append(" • ")
+                append("Sudah PPN")
             }
         }
         if (priceAndBatch.isNotEmpty()) {
@@ -1055,22 +1172,49 @@ private fun PbfInvoiceHistoryRow(
             )
         }
 
-        val metaFooter = buildString {
-            if (lineSubtotal > 0L) {
-                append("Subtotal: ${Formatters.formatRupiah(lineSubtotal)}")
+        val batchAndExpiry = buildString {
+            if (line.batchNumber.isNotBlank()) {
+                append("Batch: ${line.batchNumber}")
+            }
+            if (line.expiryDateMillis > 0L) {
+                if (isNotEmpty()) append(" • ")
+                append("ED: ${Formatters.formatDateShort(line.expiryDateMillis)}")
             }
             if (line.manufacturer.isNotBlank()) {
                 if (isNotEmpty()) append(" • ")
                 append("Pabrik: ${line.manufacturer}")
             }
+        }
+        if (batchAndExpiry.isNotEmpty()) {
+            Text(
+                text = batchAndExpiry,
+                style = MonoLabelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
+        val totalsFooter = buildString {
+            if (line.lineTotalPrinted > 0L) {
+                append("Total Tercetak: ${Formatters.formatRupiah(line.lineTotalPrinted)}")
+            } else if (lineSubtotal > 0L) {
+                append("Subtotal: ${Formatters.formatRupiah(lineSubtotal)}")
+            }
+            if (archive.statedTaxAmount > 0L) {
+                if (isNotEmpty()) append(" • ")
+                append("PPN Faktur: ${Formatters.formatRupiah(archive.statedTaxAmount)}")
+            }
+            if (archive.statedGrandTotal > 0L) {
+                if (isNotEmpty()) append(" • ")
+                append("Total Faktur: ${Formatters.formatRupiah(archive.statedGrandTotal)}")
+            }
             if (matched.actorName.isNotBlank()) {
                 if (isNotEmpty()) append(" • ")
-                append("Input: ${matched.actorName}")
+                append("Oleh: ${matched.actorName}")
             }
         }
-        if (metaFooter.isNotEmpty()) {
+        if (totalsFooter.isNotEmpty()) {
             Text(
-                text = metaFooter,
+                text = totalsFooter,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

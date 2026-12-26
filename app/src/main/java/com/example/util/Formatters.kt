@@ -64,6 +64,23 @@ object Formatters {
 
     fun formatDateShort(millis: Long): String = dateShortFormat.get()?.format(Date(millis)).orEmpty()
 
+    private val isoDateParseFormat = object : ThreadLocal<SimpleDateFormat>() {
+        override fun initialValue(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            isLenient = false
+        }
+    }
+
+    fun formatIsoDateShort(iso: String?): String {
+        val clean = iso?.trim().orEmpty()
+        if (clean.isEmpty() || clean.equals("null", ignoreCase = true)) return ""
+        val parsed = try {
+            isoDateParseFormat.get()?.parse(clean)
+        } catch (_: Exception) {
+            null
+        } ?: return clean
+        return dateShortFormat.get()?.format(parsed).orEmpty()
+    }
+
     fun formatDateTime(millis: Long): String = dateTimeFormat.get()?.format(Date(millis)).orEmpty()
 
     fun formatMonthLabel(millis: Long): String = monthYearFormat.get()?.format(Date(millis)).orEmpty()

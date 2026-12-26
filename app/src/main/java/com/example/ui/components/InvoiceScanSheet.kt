@@ -69,6 +69,7 @@ import androidx.core.content.FileProvider
 import com.example.R
 import com.example.data.local.cashier.CashierProduct
 import com.example.data.remote.Medicine
+import com.example.ui.InvoiceIntakeMetadata
 import com.example.ui.InvoiceScanUiState
 import com.example.ui.ReviewInvoiceLine
 import com.example.ui.theme.ApotekStatusColors
@@ -83,7 +84,12 @@ fun InvoiceScanSheet(
     onPhotosSelected: (List<Uri>) -> Unit = { uris -> uris.firstOrNull()?.let(onPhotoSelected) },
     onAppendInvoicePhotos: (List<Uri>) -> Unit = {},
     onRetryAnalyze: () -> Unit = {},
-    onConfirmIntake: (invoiceNumber: String, supplierName: String, lines: List<ReviewInvoiceLine>) -> Unit,
+    onConfirmIntake: (
+        invoiceNumber: String,
+        supplierName: String,
+        lines: List<ReviewInvoiceLine>,
+        metadata: InvoiceIntakeMetadata
+    ) -> Unit,
     onReset: () -> Unit,
     onDismiss: () -> Unit
 ) {

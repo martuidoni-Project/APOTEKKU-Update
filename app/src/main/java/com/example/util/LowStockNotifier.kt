@@ -21,6 +21,7 @@ class LowStockNotifier(private val context: Context) {
         const val CHANNEL_ID = "apotekku_low_stock_alerts"
         private const val NOTIFICATION_ID_LOW_STOCK = 4101
         private const val NOTIFICATION_ID_EXPIRY = 4102
+        private const val NOTIFICATION_ID_INVOICE_DUE = 4103
     }
 
     @Volatile
@@ -150,6 +151,139 @@ class LowStockNotifier(private val context: Context) {
 
         try {
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_EXPIRY, notification)
+        } catch (_: SecurityException) {
+            // Ignored
+        }
+    }
+
+    fun notifyInvoiceDueDates(
+        overdueCount: Int,
+        dueSoonCount: Int,
+        sampleLines: List<String>
+    ) {
+        val total = overdueCount + dueSoonCount
+        if (total <= 0 || !hasNotificationPermission()) return
+        ensureChannelCreated()
+
+        val title = when {
+            overdueCount > 0 && dueSoonCount > 0 ->
+                "$overdueCount Faktur Lewat TOP & $dueSoonCount Segera Jatuh Tempo"
+            overdueCount > 0 ->
+                "$overdueCount Faktur PBF Melewati Jatuh Tempo"
+            else ->
+                "$dueSoonCount Faktur PBF Segera Jatuh Tempo"
+        }
+
+        val details = sampleLines.take(4).joinToString("\n") +
+            if (sampleLines.size > 4) "\n+${sampleLines.size - 4} faktur lainnya" else ""
+
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            2,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_receipt)
+            .setContentTitle(title)
+            .setContentText("Cek status pembayaran faktur di menu Per PBF / Arsip Faktur")
+            .setStyle(NotificationCompat.BigTextStyle().bigText(details.ifBlank { title }))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID_INVOICE_DUE, notification)
+        } catch (_: SecurityException) {
+            // Ignored
+        }
+    }
+
+    fun notifyDailySnapshot(snapshot: DailyAlertSnapshot) {
+        if (!hasNotificationPermission()) return
+        ensureChannelCreated()
+
+        if (snapshot.lowStockCount > 0) {
+            val title = if (snapshot.outOfStockCount > 0) {
+                "${snapshot.outOfStockCount} Obat Habis & ${snapshot.lowStockCount - snapshot.outOfStockCount} Stok Menipis"
+            } else {
+                "${snapshot.lowStockCount} Obat Perlu Restok Segera"
+            }
+            val body = snapshot.lowStockSamples.take(4).joinToString("\n") +
+                if (snapshot.lowStockCount > 4) "\n+${snapshot.lowStockCount - 4} obat lainnya" else ""
+            postSimpleNotification(
+                notificationId = NOTIFICATION_ID_LOW_STOCK,
+                requestCode = 0,
+                smallIcon = R.drawable.ic_inventory,
+                title = title,
+                summary = "Pengingat harian stok gudang apotek",
+                bigText = body.ifBlank { title },
+                priority = NotificationCompat.PRIORITY_HIGH
+            )
+        }
+
+        val totalExpiry = snapshot.expiredCount + snapshot.criticalExpiryCount
+        if (totalExpiry > 0) {
+            val title = if (snapshot.expiredCount > 0) {
+                "${snapshot.expiredCount} Obat Kadaluarsa & ${snapshot.criticalExpiryCount} Hampir ED"
+            } else {
+                "${snapshot.criticalExpiryCount} Obat Mendekati Kadaluarsa"
+            }
+            val body = snapshot.expirySamples.take(4).joinToString("\n")
+            postSimpleNotification(
+                notificationId = NOTIFICATION_ID_EXPIRY,
+                requestCode = 1,
+                smallIcon = R.drawable.ic_event_busy,
+                title = title,
+                summary = "Periksa batch obat kadaluarsa di menu Kadaluarsa",
+                bigText = body.ifBlank { title },
+                priority = NotificationCompat.PRIORITY_DEFAULT
+            )
+        }
+
+        if (snapshot.overdueInvoiceCount > 0 || snapshot.dueSoonInvoiceCount > 0) {
+            notifyInvoiceDueDates(
+                overdueCount = snapshot.overdueInvoiceCount,
+                dueSoonCount = snapshot.dueSoonInvoiceCount,
+                sampleLines = snapshot.invoiceDueSamples
+            )
+        }
+    }
+
+    private fun postSimpleNotification(
+        notificationId: Int,
+        requestCode: Int,
+        smallIcon: Int,
+        title: String,
+        summary: String,
+        bigText: String,
+        priority: Int
+    ) {
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(smallIcon)
+            .setContentTitle(title)
+            .setContentText(summary)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+            .setPriority(priority)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(notificationId, notification)
         } catch (_: SecurityException) {
             // Ignored
         }

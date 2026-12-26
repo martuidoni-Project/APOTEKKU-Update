@@ -5,6 +5,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,8 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -50,12 +54,21 @@ import com.example.ui.theme.ApotekStatusColors
 import com.example.ui.theme.MonoLabelMedium
 import com.example.ui.theme.MonoLabelSmall
 import com.example.util.Formatters
+import com.example.util.InvoiceDueDateHelper
+import com.example.util.InvoiceDueStatus
 import com.example.util.MedicineMatcher
 import com.example.util.PbfPriceComparisonRow
 
 private enum class ArchiveSheetTab(val label: String) {
     INVOICES("Arsip Faktur"),
     PRICE_COMPARE("Banding Harga PBF")
+}
+
+private enum class InvoicePaymentFilter(val label: String) {
+    ALL("Semua"),
+    UNPAID("Belum Lunas"),
+    DUE_ALERT("Jatuh Tempo"),
+    PAID("Lunas")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -67,6 +80,7 @@ fun InvoiceArchiveAndPriceSheet(
     hasMoreInvoices: Boolean = false,
     isLoadingMoreInvoices: Boolean = false,
     onLoadMoreInvoices: () -> Unit = {},
+    onToggleInvoicePaid: ((InvoiceArchiveRecord) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -77,18 +91,53 @@ fun InvoiceArchiveAndPriceSheet(
     }
     var searchQuery by remember { mutableStateOf("") }
     var multiOnly by remember { mutableStateOf(false) }
+    var invoiceFilter by remember { mutableStateOf(InvoicePaymentFilter.ALL) }
     var expandedInvoiceId by remember { mutableStateOf<String?>(null) }
 
-    val filteredInvoices by remember(invoices, searchQuery) {
+    val invoiceCounts by remember(invoices) {
+        derivedStateOf {
+            var unpaid = 0
+            var dueAlert = 0
+            var paid = 0
+            for (inv in invoices) {
+                if (inv.isPaid) {
+                    paid++
+                } else {
+                    unpaid++
+                    val status = InvoiceDueDateHelper.evaluate(inv).status
+                    if (status == InvoiceDueStatus.OVERDUE || status == InvoiceDueStatus.DUE_SOON) {
+                        dueAlert++
+                    }
+                }
+            }
+            Triple(unpaid, dueAlert, paid)
+        }
+    }
+
+    val filteredInvoices by remember(invoices, searchQuery, invoiceFilter) {
         derivedStateOf {
             val prepared = MedicineMatcher.prepareSearchQuery(searchQuery)
-            if (prepared.isEmpty) invoices
-            else invoices.filter { inv ->
-                val itemsText = inv.items.joinToString(" ") { "${it.medicineName} ${it.batchNumber} ${it.manufacturer}" }
-                MedicineMatcher.matchesPreparedQuery(
-                    "${inv.invoiceNumber} ${inv.supplierName} ${inv.actorName} $itemsText",
-                    prepared
-                )
+            invoices.filter { inv ->
+                val matchesPayment = when (invoiceFilter) {
+                    InvoicePaymentFilter.ALL -> true
+                    InvoicePaymentFilter.UNPAID -> !inv.isPaid
+                    InvoicePaymentFilter.DUE_ALERT -> {
+                        val s = InvoiceDueDateHelper.evaluate(inv).status
+                        s == InvoiceDueStatus.OVERDUE || s == InvoiceDueStatus.DUE_SOON
+                    }
+                    InvoicePaymentFilter.PAID -> inv.isPaid
+                }
+                if (!matchesPayment) return@filter false
+                if (prepared.isEmpty) true
+                else {
+                    val itemsText = inv.items.joinToString(" ") { "${it.medicineName} ${it.batchNumber} ${it.manufacturer}" }
+                    val invDateShort = Formatters.formatIsoDateShort(inv.invoiceDateIso)
+                    val dueDateShort = Formatters.formatIsoDateShort(inv.dueDateIso)
+                    MedicineMatcher.matchesPreparedQuery(
+                        "${inv.invoiceNumber} ${inv.supplierName} ${inv.actorName} ${inv.invoiceDateIso} ${inv.dueDateIso} $invDateShort $dueDateShort $itemsText",
+                        prepared
+                    )
+                }
             }
         }
     }
@@ -167,7 +216,29 @@ fun InvoiceArchiveAndPriceSheet(
                 modifier = Modifier.testTag("archive_search_input")
             )
 
-            if (activeTab == ArchiveSheetTab.PRICE_COMPARE) {
+            if (activeTab == ArchiveSheetTab.INVOICES) {
+                val (unpaidCount, dueAlertCount, paidCount) = invoiceCounts
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(
+                        items = InvoicePaymentFilter.entries,
+                        key = { it.name },
+                        contentType = { "invoice_payment_filter_chip" }
+                    ) { filter ->
+                        val count = when (filter) {
+                            InvoicePaymentFilter.ALL -> invoices.size
+                            InvoicePaymentFilter.UNPAID -> unpaidCount
+                            InvoicePaymentFilter.DUE_ALERT -> dueAlertCount
+                            InvoicePaymentFilter.PAID -> paidCount
+                        }
+                        FilterChip(
+                            selected = invoiceFilter == filter,
+                            onClick = { invoiceFilter = filter },
+                            label = { Text("${filter.label} ($count)") },
+                            modifier = Modifier.testTag("archive_filter_${filter.name.lowercase()}")
+                        )
+                    }
+                }
+            } else {
                 FilterChip(
                     selected = multiOnly,
                     onClick = { multiOnly = !multiOnly },
@@ -209,14 +280,19 @@ fun InvoiceArchiveAndPriceSheet(
                             }
                         }
                     } else {
-                        items(filteredInvoices, key = { it.id }) { inv ->
+                        items(
+                            items = filteredInvoices,
+                            key = { it.id },
+                            contentType = { "invoice_archive_card" }
+                        ) { inv ->
                             val isExpanded = expandedInvoiceId == inv.id
                             InvoiceArchiveCard(
                                 invoice = inv,
                                 expanded = isExpanded,
                                 onToggleExpand = {
                                     expandedInvoiceId = if (isExpanded) null else inv.id
-                                }
+                                },
+                                onTogglePaid = onToggleInvoicePaid?.let { cb -> { cb(inv) } }
                             )
                         }
                         if (hasMoreInvoices) {
@@ -264,7 +340,11 @@ fun InvoiceArchiveAndPriceSheet(
                             }
                         }
                     } else {
-                        items(filteredComparisons, key = { it.key }) { row ->
+                        items(
+                            items = filteredComparisons,
+                            key = { it.key },
+                            contentType = { "pbf_price_comparison_card" }
+                        ) { row ->
                             PbfPriceComparisonCard(row = row)
                         }
                     }
@@ -274,12 +354,28 @@ fun InvoiceArchiveAndPriceSheet(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun InvoiceArchiveCard(
     invoice: InvoiceArchiveRecord,
     expanded: Boolean,
-    onToggleExpand: () -> Unit
+    onToggleExpand: () -> Unit,
+    onTogglePaid: (() -> Unit)? = null
 ) {
+    val invoiceDateShort = Formatters.formatIsoDateShort(invoice.invoiceDateIso)
+    val dueDateShort = Formatters.formatIsoDateShort(invoice.dueDateIso)
+    val displayTotal = if (invoice.statedGrandTotal > 0L) invoice.statedGrandTotal else invoice.totalAmount
+    val dueInfo = remember(invoice.dueDateIso, invoice.isPaid) {
+        InvoiceDueDateHelper.evaluate(invoice)
+    }
+    val dueBadgeColor = when (dueInfo.status) {
+        InvoiceDueStatus.PAID -> ApotekStatusColors.Safe
+        InvoiceDueStatus.OVERDUE -> ApotekStatusColors.Danger
+        InvoiceDueStatus.DUE_SOON -> ApotekStatusColors.Warning
+        InvoiceDueStatus.UPCOMING -> MaterialTheme.colorScheme.primary
+        InvoiceDueStatus.NO_DUE_DATE -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -288,7 +384,11 @@ private fun InvoiceArchiveCard(
             .background(MaterialTheme.colorScheme.surfaceContainerLowest)
             .border(
                 1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                if (dueInfo.status == InvoiceDueStatus.OVERDUE) {
+                    ApotekStatusColors.Danger.copy(alpha = 0.55f)
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                },
                 RoundedCornerShape(16.dp)
             )
             .clickable(onClick = onToggleExpand)
@@ -301,7 +401,7 @@ private fun InvoiceArchiveCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = "Faktur ${invoice.invoiceNumber}",
                     style = MaterialTheme.typography.titleSmall,
@@ -315,15 +415,42 @@ private fun InvoiceArchiveCard(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (invoiceDateShort.isNotEmpty() || dueDateShort.isNotEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        if (invoiceDateShort.isNotEmpty()) {
+                            Text(
+                                text = "Tgl Faktur: $invoiceDateShort",
+                                style = MonoLabelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        if (dueDateShort.isNotEmpty()) {
+                            Text(
+                                text = "TOP: $dueDateShort",
+                                style = MonoLabelSmall,
+                                color = ApotekStatusColors.Warning
+                            )
+                        }
+                    }
+                }
+                val metaInput = buildString {
+                    append("Input: ${Formatters.formatDateTime(invoice.timestampMillis)}")
+                    if (invoice.actorName.isNotBlank()) append(" • ${invoice.actorName}")
+                    if (invoice.pageCount > 1) append(" • ${invoice.pageCount} hal.")
+                }
                 Text(
-                    text = "${Formatters.formatDateTime(invoice.timestampMillis)} • ${invoice.actorName}",
+                    text = metaInput,
                     style = MonoLabelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
-                    text = Formatters.formatRupiah(invoice.totalAmount),
+                    text = Formatters.formatRupiah(displayTotal),
                     style = MonoLabelMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
@@ -333,11 +460,84 @@ private fun InvoiceArchiveCard(
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (invoice.ppnIncludedInLinePrices) {
+                    Text(
+                        text = "Sudah PPN",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ApotekStatusColors.Safe,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                } else if (invoice.statedTaxAmount > 0L) {
+                    Text(
+                        text = "PPN ${Formatters.formatRupiah(invoice.statedTaxAmount)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Text(
+                    text = dueInfo.badgeLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = dueBadgeColor,
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .background(dueBadgeColor.copy(alpha = 0.12f), RoundedCornerShape(999.dp))
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                )
             }
         }
 
         if (expanded) {
+            if (onTogglePaid != null) {
+                OutlinedButton(
+                    onClick = onTogglePaid,
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        contentColor = if (invoice.isPaid) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            ApotekStatusColors.Safe
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("invoice_toggle_paid_${invoice.id}")
+                ) {
+                    Text(
+                        text = if (invoice.isPaid) "Ubah ke Belum Lunas" else "Tandai Sudah Lunas",
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+            if (invoice.statedTaxAmount > 0L || (invoice.statedGrandTotal > 0L && invoice.statedGrandTotal != invoice.totalAmount)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Subtotal Item: ${Formatters.formatRupiah(invoice.totalAmount)}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (invoice.statedTaxAmount > 0L) {
+                        Text(
+                            text = "PPN Faktur: ${Formatters.formatRupiah(invoice.statedTaxAmount)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (invoice.statedGrandTotal > 0L) {
+                        Text(
+                            text = "Total Tagihan: ${Formatters.formatRupiah(invoice.statedGrandTotal)}",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 invoice.items.forEach { line ->
                     val subtotal = line.buyPrice * line.quantity.toLong()
@@ -349,7 +549,7 @@ private fun InvoiceArchiveCard(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = line.medicineName,
                                 style = MaterialTheme.typography.bodySmall,
@@ -358,12 +558,40 @@ private fun InvoiceArchiveCard(
                             Text(
                                 text = buildString {
                                     append("${line.quantity} ${line.unit}")
+                                    if (line.bonusQuantity > 0) append(" (+${line.bonusQuantity} bonus)")
                                     if (line.batchNumber.isNotBlank()) append(" • Batch ${line.batchNumber}")
                                     if (line.expiryDateMillis > 0L) append(" • ED ${Formatters.formatDateShort(line.expiryDateMillis)}")
                                 },
                                 style = MonoLabelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
+                            val detailLine = buildString {
+                                if (line.hnaPerUnit > 0L) append("HNA ${Formatters.formatRupiah(line.hnaPerUnit)}")
+                                if (line.discountPercent > 0.0) {
+                                    if (isNotEmpty()) append(" • ")
+                                    val discStr = if (line.discountPercent % 1.0 == 0.0) {
+                                        "${line.discountPercent.toInt()}%"
+                                    } else {
+                                        "${line.discountPercent}%"
+                                    }
+                                    append("Diskon $discStr")
+                                }
+                                if (line.priceIncludesPpn) {
+                                    if (isNotEmpty()) append(" • ")
+                                    append("Sudah PPN")
+                                }
+                                if (line.manufacturer.isNotBlank()) {
+                                    if (isNotEmpty()) append(" • ")
+                                    append(line.manufacturer)
+                                }
+                            }
+                            if (detailLine.isNotEmpty()) {
+                                Text(
+                                    text = detailLine,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                         Spacer(Modifier.width(8.dp))
                         Column(horizontalAlignment = Alignment.End) {
@@ -372,9 +600,10 @@ private fun InvoiceArchiveCard(
                                 style = MonoLabelSmall,
                                 fontWeight = FontWeight.Bold
                             )
-                            if (subtotal > 0L) {
+                            val displayLineTotal = if (line.lineTotalPrinted > 0L) line.lineTotalPrinted else subtotal
+                            if (displayLineTotal > 0L) {
                                 Text(
-                                    text = "Sub ${Formatters.formatRupiah(subtotal)}",
+                                    text = "Sub ${Formatters.formatRupiah(displayLineTotal)}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

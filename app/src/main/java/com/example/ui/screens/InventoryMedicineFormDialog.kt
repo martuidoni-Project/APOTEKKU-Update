@@ -1662,192 +1662,31 @@ internal fun MedicineFormDialog(
                 }
 
                 // SECTION 3: Collapsible optional details
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    border = BorderStroke(
-                        0.75.dp,
-                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 52.dp)
-                                .clickable { showOptionalDetails = !showOptionalDetails }
-                                .padding(horizontal = 14.dp, vertical = 10.dp)
-                                .testTag("medicine_form_optional_toggle"),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Detail Tambahan (Opsional)",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                val barcodeSummary = if (barcode.isBlank()) "Otomatis" else barcode.take(14)
-                                val minSummary = minStock.ifBlank { "10" }
-                                Text(
-                                    text = "Barcode: $barcodeSummary • $rackLocation • Min. $minSummary",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Icon(
-                                imageVector = if (showOptionalDetails) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = if (showOptionalDetails) "Tutup detail tambahan" else "Buka detail tambahan",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        AnimatedVisibility(
-                            visible = showOptionalDetails,
-                            enter = fadeIn() + expandVertically(),
-                            exit = fadeOut() + shrinkVertically()
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp)
-                                    .padding(bottom = 14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                HorizontalDivider(
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    OutlinedTextField(
-                                        value = barcode,
-                                        onValueChange = { barcode = it },
-                                        label = { Text("Barcode (opsional)") },
-                                        placeholder = { Text("Otomatis dibuat jika kosong") },
-                                        singleLine = true,
-                                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                                        keyboardActions = KeyboardActions(
-                                            onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                                        ),
-                                        trailingIcon = {
-                                            if (barcode.isBlank()) {
-                                                TextButton(
-                                                    onClick = {
-                                                        barcode = MedicineFormHelper.generateInternalBarcode()
-                                                    }
-                                                ) {
-                                                    Text("Auto")
-                                                }
-                                            }
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    IconButton(onClick = { showBarcodeScanner = true }) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_qr_scanner),
-                                            contentDescription = "Scan barcode"
-                                        )
-                                    }
-                                }
-
-                                OutlinedTextField(
-                                    value = genericName,
-                                    onValueChange = { updatedGeneric ->
-                                        genericName = updatedGeneric
-                                        if (!manufacturerEditedManually || manufacturer.isBlank()) {
-                                            val inferred = MedicineMatcher.inferManufacturer(name, updatedGeneric, catalogMedicines)
-                                            if (inferred.isNotBlank()) {
-                                                manufacturer = inferred
-                                                autoDetectedManufacturer = inferred
-                                                manufacturerEditedManually = false
-                                            }
-                                        }
-                                    },
-                                    label = { Text("Kandungan / Generik") },
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                                    keyboardActions = KeyboardActions(
-                                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                                    ),
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-
-                                OutlinedTextField(
-                                    value = rackLocation,
-                                    onValueChange = { rackLocation = it },
-                                    label = { Text("Lokasi Rak") },
-                                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                                    keyboardActions = KeyboardActions(
-                                        onNext = { focusManager.moveFocus(FocusDirection.Down) }
-                                    ),
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    items(
-                                        items = rackOptions,
-                                        key = { it },
-                                        contentType = { "rack_preset" }
-                                    ) { rackPreset ->
-                                        FilterChip(
-                                            selected = rackLocation.equals(rackPreset, ignoreCase = true),
-                                            onClick = { rackLocation = rackPreset },
-                                            label = {
-                                                Text(
-                                                    text = rackPreset,
-                                                    style = MaterialTheme.typography.labelSmall
-                                                )
-                                            }
-                                        )
-                                    }
-                                }
-
-                                OutlinedTextField(
-                                    value = minStock,
-                                    onValueChange = { minStock = it.filter { c -> c.isDigit() } },
-                                    label = { Text("Min. Stok") },
-                                    keyboardOptions = KeyboardOptions(
-                                        keyboardType = KeyboardType.Number,
-                                        imeAction = ImeAction.Done
-                                    ),
-                                    keyboardActions = KeyboardActions(
-                                        onDone = { focusManager.clearFocus() }
-                                    ),
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Text(
-                                        text = "Preset min:",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    MedicineFormHelper.MIN_STOCK_PRESETS.forEach { preset ->
-                                        FilterChip(
-                                            selected = minStock == preset.toString(),
-                                            onClick = { minStock = preset.toString() },
-                                            label = {
-                                                Text(
-                                                    text = preset.toString(),
-                                                    style = MaterialTheme.typography.labelSmall
-                                                )
-                                            }
-                                        )
-                                    }
-                                }
+                MedicineFormOptionalDetailsSection(
+                    expanded = showOptionalDetails,
+                    onToggleExpanded = { showOptionalDetails = !showOptionalDetails },
+                    barcode = barcode,
+                    onBarcodeChange = { barcode = it },
+                    onOpenBarcodeScanner = { showBarcodeScanner = true },
+                    genericName = genericName,
+                    onGenericNameChange = { updatedGeneric ->
+                        genericName = updatedGeneric
+                        if (!manufacturerEditedManually || manufacturer.isBlank()) {
+                            val inferred = MedicineMatcher.inferManufacturer(name, updatedGeneric, catalogMedicines)
+                            if (inferred.isNotBlank()) {
+                                manufacturer = inferred
+                                autoDetectedManufacturer = inferred
+                                manufacturerEditedManually = false
                             }
                         }
-                    }
-                }
+                    },
+                    rackLocation = rackLocation,
+                    onRackLocationChange = { rackLocation = it },
+                    rackOptions = rackOptions,
+                    minStock = minStock,
+                    onMinStockChange = { minStock = it },
+                    focusManager = focusManager
+                )
             }
 
             if (!valid) {
@@ -1911,44 +1750,17 @@ internal fun MedicineFormDialog(
     }
 
     if (showExpiryDatePicker) {
-        val seedUtc = remember(expYear, expMonth, expDay) {
-            val y = expYear.toIntOrNull()?.takeIf { it in 2024..2040 }
-            val m = expMonth.toIntOrNull()?.takeIf { it in 1..12 }
-            val d = expDay.toIntOrNull()?.takeIf { it in 1..31 }
-            if (y != null && m != null && d != null) {
-                MedicineFormHelper.localYmdToUtcPickerMillis(y, m, d)
-            } else {
-                val (py, pm, pd) = MedicineFormHelper.expiryPresetYmd(12)
-                MedicineFormHelper.localYmdToUtcPickerMillis(py, pm, pd)
-            }
-        }
-        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = seedUtc)
-        DatePickerDialog(
-            onDismissRequest = { showExpiryDatePicker = false },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        val selected = datePickerState.selectedDateMillis
-                        if (selected != null) {
-                            val (y, m, d) = MedicineFormHelper.utcPickerMillisToYmd(selected)
-                            expYear = y.toString()
-                            expMonth = m.toString()
-                            expDay = d.toString()
-                        }
-                        showExpiryDatePicker = false
-                    }
-                ) {
-                    Text("Pilih")
-                }
+        MedicineExpiryDatePickerDialog(
+            expYear = expYear,
+            expMonth = expMonth,
+            expDay = expDay,
+            onDatePicked = { y, m, d ->
+                expYear = y.toString()
+                expMonth = m.toString()
+                expDay = d.toString()
             },
-            dismissButton = {
-                TextButton(onClick = { showExpiryDatePicker = false }) {
-                    Text("Batal")
-                }
-            }
-        ) {
-            DatePicker(state = datePickerState)
-        }
+            onDismiss = { showExpiryDatePicker = false }
+        )
     }
 
     if (showBarcodeScanner) {

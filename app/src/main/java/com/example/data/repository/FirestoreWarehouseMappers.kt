@@ -144,9 +144,14 @@ internal object FirestoreWarehouseMappers {
         buyPrice: Long,
         batchNumber: String,
         manufacturer: String,
-        expiryDateMillis: Long
+        expiryDateMillis: Long,
+        hnaPerUnit: Long = 0L,
+        discountPercent: Double = 0.0,
+        bonusQuantity: Int = 0,
+        lineTotalPrinted: Long = 0L,
+        priceIncludesPpn: Boolean = false
     ): Map<String, Any> {
-        return mapOf(
+        val map = linkedMapOf<String, Any>(
             "medicineId" to medicineId.take(128),
             "medicineName" to medicineName.trim().ifBlank { "Obat" }.take(120),
             "quantity" to quantity.coerceIn(1, 10_000_000),
@@ -156,6 +161,22 @@ internal object FirestoreWarehouseMappers {
             "manufacturer" to manufacturer.trim().take(100),
             "expiryDateMillis" to expiryDateMillis.coerceAtLeast(0L)
         )
+        if (hnaPerUnit > 0L) {
+            map["hnaPerUnit"] = hnaPerUnit.coerceIn(0L, 1_000_000_000L)
+        }
+        if (discountPercent > 0.0) {
+            map["discountPercent"] = discountPercent.coerceIn(0.0, 95.0)
+        }
+        if (bonusQuantity > 0) {
+            map["bonusQuantity"] = bonusQuantity.coerceIn(0, 10_000_000)
+        }
+        if (lineTotalPrinted > 0L) {
+            map["lineTotalPrinted"] = lineTotalPrinted.coerceIn(0L, 1_000_000_000_000L)
+        }
+        if (priceIncludesPpn) {
+            map["priceIncludesPpn"] = true
+        }
+        return map
     }
 
     fun buildInvoiceArchiveMap(
@@ -167,9 +188,15 @@ internal object FirestoreWarehouseMappers {
         totalArchiveUnits: Int,
         totalArchiveAmount: Long,
         actorUid: String,
-        actorName: String
+        actorName: String,
+        invoiceDateIso: String = "",
+        dueDateIso: String = "",
+        statedTaxAmount: Long = 0L,
+        statedGrandTotal: Long = 0L,
+        ppnIncludedInLinePrices: Boolean = false,
+        pageCount: Int = 1
     ): Map<String, Any> {
-        return mapOf(
+        val map = linkedMapOf<String, Any>(
             "warehouseId" to warehouseId,
             "memberUids" to memberUids,
             "invoiceNumber" to invoiceNumber,
@@ -183,6 +210,25 @@ internal object FirestoreWarehouseMappers {
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()
         )
+        invoiceDateIso.trim().take(20).takeIf { it.isNotEmpty() }?.let {
+            map["invoiceDateIso"] = it
+        }
+        dueDateIso.trim().take(20).takeIf { it.isNotEmpty() }?.let {
+            map["dueDateIso"] = it
+        }
+        if (statedTaxAmount > 0L) {
+            map["statedTaxAmount"] = statedTaxAmount.coerceIn(0L, 1_000_000_000_000L)
+        }
+        if (statedGrandTotal > 0L) {
+            map["statedGrandTotal"] = statedGrandTotal.coerceIn(0L, 1_000_000_000_000L)
+        }
+        if (ppnIncludedInLinePrices) {
+            map["ppnIncludedInLinePrices"] = true
+        }
+        if (pageCount > 1) {
+            map["pageCount"] = pageCount.coerceIn(1, 10)
+        }
+        return map
     }
 
     fun resolveInvoiceIntakeItems(

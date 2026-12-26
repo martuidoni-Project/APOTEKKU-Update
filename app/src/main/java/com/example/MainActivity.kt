@@ -31,14 +31,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.rounded.Notifications
-import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -50,8 +46,6 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -95,8 +89,8 @@ import com.example.ui.ApotekViewModel
 import com.example.ui.CashierViewModel
 import com.example.ui.components.IosFloatingTabBar
 import com.example.ui.components.IosFloatingTabItem
+import com.example.ui.components.IosFloatingTopBar
 import com.example.ui.components.ShareAndSyncSheet
-import com.example.ui.components.WarehouseBadge
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.CashierScreen
 import com.example.ui.screens.ExpiryMonitorScreen
@@ -431,151 +425,41 @@ private fun WarehouseAppShell(
             contentWindowInsets = WindowInsets.statusBars,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
-                Column {
-                    TopAppBar(
-                        navigationIcon = {
-                            if (isOnCashier) {
-                                IconButton(
-                                    onClick = { navController.popBackStack() },
-                                    modifier = Modifier.testTag("topbar_back_from_cashier")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                        contentDescription = "Kembali ke gudang"
-                                    )
-                                }
-                            }
-                        },
-                        title = {
-                            if (isOnCashier) {
-                                Column {
-                                    Text(
-                                        text = stringResource(R.string.nav_cashier),
-                                        style = MaterialTheme.typography.titleLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = stringResource(R.string.cashier_offline_subtitle),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            } else {
-                                Column {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Text(
-                                            text = stringResource(R.string.app_name),
-                                            style = MaterialTheme.typography.titleLarge,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        WarehouseBadge()
-                                    }
-                                    val warehouseSubtitle = uiState.activeWarehouse?.let { wh ->
-                                        "${wh.name} • ${wh.memberUids.size} perangkat"
-                                    } ?: stringResource(R.string.tagline_realtime)
-                                    Text(
-                                        text = warehouseSubtitle,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        },
-                        actions = {
-                            if (!isOnCashier) {
-                                IconButton(
-                                    onClick = {
-                                        navController.navigate(WarehouseRoute.Cashier) {
-                                            launchSingleTop = true
-                                        }
-                                    },
-                                    modifier = Modifier.testTag("topbar_cashier_button")
-                                ) {
-                                    BadgedBox(
-                                        badge = {
-                                            if (cashierState.pendingSaleCount > 0) {
-                                                Badge(
-                                                    containerColor = ApotekStatusColors.Warning,
-                                                    contentColor = MaterialTheme.colorScheme.surface
-                                                ) {
-                                                    Text(cashierState.pendingSaleCount.toString())
-                                                }
-                                            }
-                                        }
-                                    ) {
-                                        Icon(
-                                            painter = painterResource(R.drawable.ic_point_of_sale),
-                                            contentDescription = "Buka Kasir Offline"
-                                        )
-                                    }
-                                }
-                            }
-                            IconButton(
-                                onClick = {
-                                    val nextMode = if (isDarkTheme) AppThemeMode.LIGHT else AppThemeMode.DARK
-                                    onSelectThemeMode(nextMode)
-                                    viewModel.showMessage(
-                                        if (nextMode == AppThemeMode.DARK) "Tema gelap aktif" else "Tema terang aktif"
-                                    )
-                                },
-                                modifier = Modifier.testTag("topbar_theme_toggle_button")
-                            ) {
-                                Icon(
-                                    painter = painterResource(
-                                        if (isDarkTheme) R.drawable.ic_light_mode else R.drawable.ic_dark_mode
-                                    ),
-                                    contentDescription = if (isDarkTheme) "Beralih ke tema terang" else "Beralih ke tema gelap"
-                                )
-                            }
-                            if (!isOnCashier) {
-                                IconButton(
-                                    onClick = { showShareAndSyncSheet = true },
-                                    modifier = Modifier.testTag("topbar_share_sync_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Share,
-                                        contentDescription = "Bagikan APK & sinkron realtime"
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { viewModel.triggerManualAlertCheck() },
-                                    modifier = Modifier.testTag("topbar_alert_button")
-                                ) {
-                                    BadgedBox(
-                                        badge = {
-                                            if (totalAlerts > 0) {
-                                                Badge { Text(totalAlerts.toString()) }
-                                            }
-                                        }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Notifications,
-                                            contentDescription = "Cek notifikasi stok & kadaluarsa"
-                                        )
-                                    }
-                                }
-                            }
-                        },
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerLowest
-                        )
-                    )
-                    HorizontalDivider(
-                        thickness = 0.6.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                    )
+                val topBarTitle = if (isOnCashier) {
+                    stringResource(R.string.nav_cashier)
+                } else {
+                    stringResource(R.string.app_name)
                 }
+                val topBarSubtitle = if (isOnCashier) {
+                    stringResource(R.string.cashier_offline_subtitle)
+                } else {
+                    uiState.activeWarehouse?.let { wh ->
+                        "${wh.name} • ${wh.memberUids.size} perangkat"
+                    } ?: stringResource(R.string.tagline_realtime)
+                }
+                IosFloatingTopBar(
+                    title = topBarTitle,
+                    subtitle = topBarSubtitle,
+                    isDarkTheme = isDarkTheme,
+                    isOnCashier = isOnCashier,
+                    pendingSaleCount = cashierState.pendingSaleCount,
+                    totalAlerts = totalAlerts,
+                    onBackFromCashier = { navController.popBackStack() },
+                    onOpenCashier = {
+                        navController.navigate(WarehouseRoute.Cashier) {
+                            launchSingleTop = true
+                        }
+                    },
+                    onToggleTheme = {
+                        val nextMode = if (isDarkTheme) AppThemeMode.LIGHT else AppThemeMode.DARK
+                        onSelectThemeMode(nextMode)
+                        viewModel.showMessage(
+                            if (nextMode == AppThemeMode.DARK) "Tema gelap aktif" else "Tema terang aktif"
+                        )
+                    },
+                    onOpenShareSync = { showShareAndSyncSheet = true },
+                    onCheckAlerts = { viewModel.triggerManualAlertCheck() }
+                )
             },
             bottomBar = {
                 if (!useNavRail && !isOnCashier) {
@@ -784,7 +668,7 @@ private fun WarehouseAppShell(
                                     onAnalyzeInvoicePhotos = viewModel::analyzeInvoicePhotos,
                                     onAppendInvoicePhotos = viewModel::appendInvoicePhotos,
                                     onRetryInvoiceScan = viewModel::retryLastInvoicePhoto,
-                                    onConfirmInvoiceIntake = { inv, sup, lines ->
+                                    onConfirmInvoiceIntake = { inv, sup, lines, metadata ->
                                         val metaEntries = lines
                                             .filter { it.included && it.quantity > 0 && it.invoiceItemName.isNotBlank() }
                                             .map { line ->
@@ -805,7 +689,7 @@ private fun WarehouseAppShell(
                                                     updateDiscountMeta = !line.skipPbfDiscountUpdate
                                                 )
                                             }
-                                        viewModel.confirmInvoiceIntake(inv, sup, lines) {
+                                        viewModel.confirmInvoiceIntake(inv, sup, lines, metadata) {
                                             cashierViewModel.recordInvoiceDiscountMetadata(metaEntries)
                                         }
                                     },
@@ -894,6 +778,7 @@ private fun WarehouseAppShell(
                                         cashierState.products.associateBy { it.medicineId }
                                     },
                                     warehouseName = uiState.activeWarehouse?.name.orEmpty(),
+                                    onToggleInvoicePaid = viewModel::toggleInvoicePaidStatus,
                                     onShowMessage = viewModel::showMessage
                                 )
                             }
@@ -941,6 +826,7 @@ private fun WarehouseAppShell(
                                     hasMoreInvoices = uiState.hasMoreInvoices,
                                     isLoadingMoreInvoices = uiState.isLoadingMoreInvoices,
                                     onLoadMoreInvoices = viewModel::loadMoreInvoices,
+                                    onToggleInvoicePaid = viewModel::toggleInvoicePaidStatus,
                                     onShowMessage = viewModel::showMessage
                                 )
                             }

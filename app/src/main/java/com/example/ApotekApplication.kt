@@ -1,6 +1,8 @@
 package com.example
 
 import android.app.Application
+import com.example.util.DailyAlertScheduler
+import com.example.util.DailyAlertSnapshotStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -13,6 +15,9 @@ class ApotekApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        if (DailyAlertSnapshotStore.load(this)?.autoNotifyEnabled != false) {
+            DailyAlertScheduler.schedule(this)
+        }
         appScope.launch {
             cleanStaleCacheDir("invoices")
             cleanStaleCacheDir("packages")

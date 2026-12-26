@@ -198,6 +198,9 @@ object BatchFefoHelper {
             val supKey = MedicineMatcher.normalizeSupplierKey(sup)
             val price = (if (raw.buyPrice > 0L) raw.buyPrice else cleanFallbackPrice)
                 .coerceIn(0L, 1_000_000_000L)
+            val invNum = raw.invoiceNumber.trim().take(60)
+            val invDate = raw.invoiceDateIso.trim().take(20)
+            val dueDate = raw.dueDateIso.trim().take(20)
             val key = Triple(bNum.uppercase(), dayBucket(exp), supKey)
             val prev = grouped[key]
             grouped[key] = if (prev == null) {
@@ -206,14 +209,20 @@ object BatchFefoHelper {
                     expiryDateMillis = exp,
                     stock = qty,
                     supplierName = sup,
-                    buyPrice = price
+                    buyPrice = price,
+                    invoiceNumber = invNum,
+                    invoiceDateIso = invDate,
+                    dueDateIso = dueDate
                 )
             } else {
                 prev.copy(
                     expiryDateMillis = minOf(prev.expiryDateMillis, exp),
                     stock = (prev.stock + qty).coerceIn(0, 10_000_000),
                     supplierName = prev.supplierName.ifBlank { sup },
-                    buyPrice = if (price > 0L) price else prev.buyPrice
+                    buyPrice = if (price > 0L) price else prev.buyPrice,
+                    invoiceNumber = invNum.ifBlank { prev.invoiceNumber },
+                    invoiceDateIso = invDate.ifBlank { prev.invoiceDateIso },
+                    dueDateIso = dueDate.ifBlank { prev.dueDateIso }
                 )
             }
         }
@@ -243,7 +252,10 @@ object BatchFefoHelper {
         incomingBatchNumber: String? = null,
         incomingExpiryMillis: Long? = null,
         incomingSupplierName: String? = null,
-        incomingBuyPrice: Long? = null
+        incomingBuyPrice: Long? = null,
+        incomingInvoiceNumber: String? = null,
+        incomingInvoiceDateIso: String? = null,
+        incomingDueDateIso: String? = null
     ): BatchUpdateResult {
         val current = normalizeBatches(medicine)
         val primaryCurrent = current.first()
@@ -256,6 +268,9 @@ object BatchFefoHelper {
             ?: medicine.supplierName.trim().ifBlank { primaryCurrent.supplierName }.take(100)
         val targetBuyPrice = (incomingBuyPrice?.takeIf { it > 0L } ?: medicine.buyPrice)
             .coerceIn(0L, 1_000_000_000L)
+        val targetInvoiceNum = incomingInvoiceNumber?.trim()?.take(60).orEmpty()
+        val targetInvoiceDate = incomingInvoiceDateIso?.trim()?.take(20).orEmpty()
+        val targetDueDate = incomingDueDateIso?.trim()?.take(20).orEmpty()
 
         val mutable = current.filter { it.stock > 0 }.toMutableList()
         val targetDay = dayBucket(targetExpiry)
@@ -270,7 +285,10 @@ object BatchFefoHelper {
             val prev = mutable[matchIdx]
             mutable[matchIdx] = prev.copy(
                 stock = (prev.stock + safeAdd).coerceIn(0, 10_000_000),
-                buyPrice = if (targetBuyPrice > 0L) targetBuyPrice else prev.buyPrice
+                buyPrice = if (targetBuyPrice > 0L) targetBuyPrice else prev.buyPrice,
+                invoiceNumber = targetInvoiceNum.ifBlank { prev.invoiceNumber },
+                invoiceDateIso = targetInvoiceDate.ifBlank { prev.invoiceDateIso },
+                dueDateIso = targetDueDate.ifBlank { prev.dueDateIso }
             )
         } else if (safeAdd > 0 || mutable.isEmpty()) {
             mutable.add(
@@ -279,7 +297,10 @@ object BatchFefoHelper {
                     expiryDateMillis = targetExpiry,
                     stock = safeAdd,
                     supplierName = targetSupplier,
-                    buyPrice = targetBuyPrice
+                    buyPrice = targetBuyPrice,
+                    invoiceNumber = targetInvoiceNum,
+                    invoiceDateIso = targetInvoiceDate,
+                    dueDateIso = targetDueDate
                 )
             )
         }
@@ -514,13 +535,23 @@ object BatchFefoHelper {
 
     fun toFirestoreBatchList(batches: List<MedicineBatch>): List<Map<String, Any>> {
         return batches.take(MAX_BATCHES_PER_MEDICINE).map { batch ->
-            mapOf(
+            val map = linkedMapOf<String, Any>(
                 "batchNumber" to batch.batchNumber.trim().ifBlank { "BCH-01" }.take(60),
                 "expiryDateMillis" to batch.expiryDateMillis.coerceAtLeast(1L),
                 "stock" to batch.stock.coerceIn(0, 10_000_000),
                 "supplierName" to batch.supplierName.trim().take(100),
                 "buyPrice" to batch.buyPrice.coerceIn(0L, 1_000_000_000L)
             )
+            batch.invoiceNumber.trim().take(60).takeIf { it.isNotEmpty() }?.let {
+                map["invoiceNumber"] = it
+            }
+            batch.invoiceDateIso.trim().take(20).takeIf { it.isNotEmpty() }?.let {
+                map["invoiceDateIso"] = it
+            }
+            batch.dueDateIso.trim().take(20).takeIf { it.isNotEmpty() }?.let {
+                map["dueDateIso"] = it
+            }
+            map
         }
     }
 
@@ -537,12 +568,16 @@ object BatchFefoHelper {
         if (sortedBatches.size <= MAX_BATCHES_PER_MEDICINE) return sortedBatches
         val head = sortedBatches.take(MAX_BATCHES_PER_MEDICINE - 1).toMutableList()
         val tail = sortedBatches.drop(MAX_BATCHES_PER_MEDICINE - 1)
+        val anchor = tail.first()
         val mergedTail = MedicineBatch(
-            batchNumber = tail.first().batchNumber,
-            expiryDateMillis = tail.first().expiryDateMillis,
+            batchNumber = anchor.batchNumber,
+            expiryDateMillis = anchor.expiryDateMillis,
             stock = tail.sumOf { it.stock }.coerceIn(0, 10_000_000),
-            supplierName = tail.first().supplierName,
-            buyPrice = tail.first().buyPrice
+            supplierName = anchor.supplierName,
+            buyPrice = anchor.buyPrice,
+            invoiceNumber = anchor.invoiceNumber,
+            invoiceDateIso = anchor.invoiceDateIso,
+            dueDateIso = anchor.dueDateIso
         )
         head.add(mergedTail)
         return head

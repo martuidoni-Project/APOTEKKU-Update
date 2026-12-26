@@ -69,13 +69,16 @@ service cloud.firestore {
 
     function isValidBatchEntry(e) {
       return e is map &&
+             e.keys().hasAll(['batchNumber', 'expiryDateMillis', 'stock']) &&
+             e.keys().hasOnly(['batchNumber', 'expiryDateMillis', 'stock', 'supplierName', 'buyPrice', 'invoiceNumber', 'invoiceDateIso', 'dueDateIso']) &&
              e.batchNumber is string && e.batchNumber.size() > 0 && e.batchNumber.size() <= 60 &&
              e.expiryDateMillis is int && e.expiryDateMillis > 0 &&
              e.stock is int && e.stock >= 0 &&
-             (e.size() == 3 ||
-              (e.size() == 5 &&
-               e.supplierName is string && e.supplierName.size() <= 100 &&
-               e.buyPrice is int && e.buyPrice >= 0 && e.buyPrice <= 1000000000));
+             (!('supplierName' in e) || (e.supplierName is string && e.supplierName.size() <= 100)) &&
+             (!('buyPrice' in e) || (e.buyPrice is int && e.buyPrice >= 0 && e.buyPrice <= 1000000000)) &&
+             (!('invoiceNumber' in e) || (e.invoiceNumber is string && e.invoiceNumber.size() <= 60)) &&
+             (!('invoiceDateIso' in e) || (e.invoiceDateIso is string && e.invoiceDateIso.size() <= 20)) &&
+             (!('dueDateIso' in e) || (e.dueDateIso is string && e.dueDateIso.size() <= 20));
     }
 
     function isValidBatchList(batches) {
@@ -157,7 +160,7 @@ service cloud.firestore {
     function isValidInvoiceLine(line) {
       return line is map &&
              line.keys().hasAll(['medicineId', 'medicineName', 'quantity', 'unit', 'buyPrice', 'batchNumber', 'manufacturer', 'expiryDateMillis']) &&
-             line.keys().hasOnly(['medicineId', 'medicineName', 'quantity', 'unit', 'buyPrice', 'batchNumber', 'manufacturer', 'expiryDateMillis']) &&
+             line.keys().hasOnly(['medicineId', 'medicineName', 'quantity', 'unit', 'buyPrice', 'batchNumber', 'manufacturer', 'expiryDateMillis', 'hnaPerUnit', 'discountPercent', 'bonusQuantity', 'lineTotalPrinted', 'priceIncludesPpn']) &&
              line.medicineId is string && line.medicineId.size() <= 128 &&
              line.medicineName is string && line.medicineName.size() >= 1 && line.medicineName.size() <= 120 &&
              line.quantity is int && line.quantity >= 1 && line.quantity <= 10000000 &&
@@ -165,7 +168,12 @@ service cloud.firestore {
              line.buyPrice is int && line.buyPrice >= 0 && line.buyPrice <= 1000000000 &&
              line.batchNumber is string && line.batchNumber.size() <= 60 &&
              line.manufacturer is string && line.manufacturer.size() <= 100 &&
-             line.expiryDateMillis is int && line.expiryDateMillis >= 0;
+             line.expiryDateMillis is int && line.expiryDateMillis >= 0 &&
+             (!('hnaPerUnit' in line) || (line.hnaPerUnit is int && line.hnaPerUnit >= 0 && line.hnaPerUnit <= 1000000000)) &&
+             (!('discountPercent' in line) || (line.discountPercent is number && line.discountPercent >= 0 && line.discountPercent <= 95)) &&
+             (!('bonusQuantity' in line) || (line.bonusQuantity is int && line.bonusQuantity >= 0 && line.bonusQuantity <= 10000000)) &&
+             (!('lineTotalPrinted' in line) || (line.lineTotalPrinted is int && line.lineTotalPrinted >= 0 && line.lineTotalPrinted <= 1000000000000)) &&
+             (!('priceIncludesPpn' in line) || line.priceIncludesPpn is bool);
     }
 
     function isValidInvoiceArchive(data) {
@@ -179,6 +187,14 @@ service cloud.firestore {
              data.items is list && data.items.size() >= 1 && data.items.size() <= 40 &&
              isValidInvoiceLine(data.items[0]) &&
              (data.items.size() <= 1 || isValidInvoiceLine(data.items[1])) &&
+             (!('invoiceDateIso' in data) || (data.invoiceDateIso is string && data.invoiceDateIso.size() <= 20)) &&
+             (!('dueDateIso' in data) || (data.dueDateIso is string && data.dueDateIso.size() <= 20)) &&
+             (!('statedTaxAmount' in data) || (data.statedTaxAmount is int && data.statedTaxAmount >= 0 && data.statedTaxAmount <= 1000000000000)) &&
+             (!('statedGrandTotal' in data) || (data.statedGrandTotal is int && data.statedGrandTotal >= 0 && data.statedGrandTotal <= 1000000000000)) &&
+             (!('ppnIncludedInLinePrices' in data) || data.ppnIncludedInLinePrices is bool) &&
+             (!('pageCount' in data) || (data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 10)) &&
+             (!('isPaid' in data) || data.isPaid is bool) &&
+             (!('paidAtMillis' in data) || (data.paidAtMillis is int && data.paidAtMillis >= 0)) &&
              isValidId(data.actorUid) &&
              data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
              isValidTimestamp(data.createdAt) &&
@@ -363,7 +379,7 @@ service cloud.firestore {
                          incoming().actorUid == request.auth.uid &&
                          (request.auth.uid in incoming().memberUids) &&
                          incoming().keys().hasAll(['warehouseId', 'memberUids', 'invoiceNumber', 'supplierName', 'totalItems', 'totalUnits', 'totalAmount', 'items', 'actorUid', 'actorName', 'createdAt', 'updatedAt']) &&
-                         incoming().keys().hasOnly(['warehouseId', 'memberUids', 'invoiceNumber', 'supplierName', 'totalItems', 'totalUnits', 'totalAmount', 'items', 'actorUid', 'actorName', 'createdAt', 'updatedAt']) &&
+                         incoming().keys().hasOnly(['warehouseId', 'memberUids', 'invoiceNumber', 'supplierName', 'totalItems', 'totalUnits', 'totalAmount', 'items', 'actorUid', 'actorName', 'createdAt', 'updatedAt', 'invoiceDateIso', 'dueDateIso', 'statedTaxAmount', 'statedGrandTotal', 'ppnIncludedInLinePrices', 'pageCount', 'isPaid', 'paidAtMillis']) &&
                          isValidInvoiceArchive(incoming()) &&
                          isWarehouseMemberDoc(warehouseId);
 
@@ -381,7 +397,7 @@ service cloud.firestore {
                          incoming().actorUid == existing().actorUid &&
                          incoming().createdAt == existing().createdAt &&
                          (request.auth.uid in existing().memberUids) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'updatedAt']) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['memberUids', 'isPaid', 'paidAtMillis', 'updatedAt']) &&
                          isWarehouseMemberDoc(warehouseId);
 
         allow delete: if isSignedIn() &&

@@ -24,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
@@ -40,6 +41,8 @@ fun ScrollToTopButton(
     testTag: String = "scroll_to_top_button"
 ) {
     val scope = rememberCoroutineScope()
+    val colorScheme = MaterialTheme.colorScheme
+    val isDarkTheme = colorScheme.background.luminance() < 0.5f
     val showButton by remember(listState, showAfterItemIndex) {
         derivedStateOf {
             listState.firstVisibleItemIndex >= showAfterItemIndex ||
@@ -71,12 +74,16 @@ fun ScrollToTopButton(
                 }
             },
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerLowest,
-            contentColor = MaterialTheme.colorScheme.primary,
-            shadowElevation = 3.dp,
+            color = colorScheme.surfaceContainerLowest,
+            contentColor = colorScheme.primary,
+            shadowElevation = 0.dp,
             border = BorderStroke(
-                width = 0.75.dp,
-                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                width = if (isDarkTheme) 1.dp else 1.2.dp,
+                color = if (isDarkTheme) {
+                    colorScheme.outlineVariant.copy(alpha = 0.7f)
+                } else {
+                    colorScheme.outline.copy(alpha = 0.36f)
+                }
             ),
             modifier = Modifier
                 .size(48.dp)

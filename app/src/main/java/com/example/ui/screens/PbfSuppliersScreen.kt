@@ -68,8 +68,11 @@ import com.example.ui.theme.ApotekStatusColors
 import com.example.ui.theme.MonoLabelMedium
 import com.example.ui.theme.MonoLabelSmall
 import com.example.util.ExpiryStatus
+import com.example.util.InvoiceDueDateHelper
 import com.example.util.MedicineMatcher
+import com.example.util.PbfInvoiceProvenanceHelper
 import com.example.util.PbfPriceComparisonRow
+import com.example.util.ResolvedBatchProvenance
 import kotlinx.coroutines.delay
 
 private val PbfCardShape = RoundedCornerShape(18.dp)
@@ -79,6 +82,7 @@ private val PbfBadgeShape = RoundedCornerShape(999.dp)
 private sealed interface PbfFilterMode {
     data object All : PbfFilterMode
     data object MultiPbfOnly : PbfFilterMode
+    data object DueAlertOnly : PbfFilterMode
     data class SpecificSupplier(val supplierName: String) : PbfFilterMode
 }
 
@@ -165,6 +169,7 @@ fun PbfSuppliersScreen(
     priceComparisons: List<PbfPriceComparisonRow> = emptyList(),
     warehouseName: String = "",
     cashierProductsById: Map<String, CashierProduct> = emptyMap(),
+    onToggleInvoicePaid: ((InvoiceArchiveRecord) -> Unit)? = null,
     onShowMessage: (String) -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
@@ -181,17 +186,62 @@ fun PbfSuppliersScreen(
     var selectedGroupKey by remember { mutableStateOf<String?>(null) }
     var showPurchaseOrderSheet by remember { mutableStateOf(false) }
     var showArchivePriceSheet by remember { mutableStateOf(false) }
+    var openArchiveInInvoicesTab by remember { mutableStateOf(false) }
 
     val selectedSupplierName = (filterMode as? PbfFilterMode.SpecificSupplier)?.supplierName
+    val supplierDueMap = remember(invoiceArchives) {
+        InvoiceDueDateHelper.buildSupplierDueMap(invoiceArchives)
+    }
+    val totalDueAlertInvoices = remember(supplierDueMap) {
+        supplierDueMap.values.sumOf { it.alertCount }
+    }
 
-    val filteredGroups by remember(pbfGroups, debouncedSearchQuery, filterMode) {
+    val latestInvoicePreviewMap = remember(medicines, invoiceArchives) {
+        val fromArchives = PbfInvoiceProvenanceHelper.buildLatestSourcePreviewMap(invoiceArchives)
+        val merged = HashMap<Pair<String, String>, ResolvedBatchProvenance>(fromArchives)
+        for (med in medicines) {
+            val medKey = MedicineMatcher.canonicalGroupKey(med.name)
+            if (medKey.isBlank()) continue
+            for (batch in med.batches) {
+                if (batch.invoiceNumber.isBlank() && batch.invoiceDateIso.isBlank()) continue
+                val sup = batch.supplierName.ifBlank { med.supplierName }
+                val supKey = MedicineMatcher.normalizeSupplierKey(sup).ifBlank { sup.trim().lowercase() }
+                val key = medKey to supKey
+                val prev = merged[key]
+                val incomingIsNewerDate = batch.invoiceDateIso.isNotBlank() &&
+                    (prev == null || prev.invoiceDateIso.isBlank() || batch.invoiceDateIso >= prev.invoiceDateIso)
+                if (prev == null || incomingIsNewerDate) {
+                    merged[key] = ResolvedBatchProvenance(
+                        invoiceNumber = batch.invoiceNumber.trim().ifBlank { prev?.invoiceNumber.orEmpty() },
+                        invoiceDateIso = batch.invoiceDateIso.trim().ifBlank { prev?.invoiceDateIso.orEmpty() },
+                        dueDateIso = batch.dueDateIso.trim().ifBlank { prev?.dueDateIso.orEmpty() },
+                        fallbackInputMillis = prev?.fallbackInputMillis ?: 0L
+                    )
+                }
+            }
+        }
+        merged
+    }
+
+    val filteredGroups by remember(pbfGroups, debouncedSearchQuery, filterMode, supplierDueMap) {
         derivedStateOf {
-            filterPbfGroupsForDisplay(
+            val base = filterPbfGroupsForDisplay(
                 pbfGroups = pbfGroups,
                 selectedSupplierName = selectedSupplierName,
                 multiPbfOnly = filterMode == PbfFilterMode.MultiPbfOnly,
                 searchQuery = debouncedSearchQuery
             )
+            if (filterMode == PbfFilterMode.DueAlertOnly) {
+                base.filter { group ->
+                    group.pbfSources.any { src ->
+                        val supKey = MedicineMatcher.normalizeSupplierKey(src.supplierName)
+                            .ifBlank { src.supplierName.trim().lowercase() }
+                        (supplierDueMap[supKey]?.alertCount ?: 0) > 0
+                    }
+                }
+            } else {
+                base
+            }
         }
     }
 
@@ -306,7 +356,10 @@ fun PbfSuppliersScreen(
                     )
                 }
                 FilledTonalButton(
-                    onClick = { showArchivePriceSheet = true },
+                    onClick = {
+                        openArchiveInInvoicesTab = false
+                        showArchivePriceSheet = true
+                    },
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .weight(1f)
@@ -320,10 +373,54 @@ fun PbfSuppliersScreen(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Banding Harga",
+                        text = if (totalDueAlertInvoices > 0) "Faktur ($totalDueAlertInvoices TOP)" else "Banding Harga",
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+        }
+
+        if (totalDueAlertInvoices > 0) {
+            item(key = "pbf_due_banner", contentType = "pbf_due_banner") {
+                Surface(
+                    onClick = {
+                        openArchiveInInvoicesTab = true
+                        showArchivePriceSheet = true
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("pbf_due_alert_banner"),
+                    shape = MaterialTheme.shapes.medium,
+                    color = ApotekStatusColors.Warning.copy(alpha = 0.14f)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "$totalDueAlertInvoices faktur PBF lewat / segera jatuh tempo",
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = ApotekStatusColors.Warning
+                            )
+                            Text(
+                                text = "Ketuk untuk cek daftar faktur & tandai Lunas",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                            contentDescription = "Buka arsip faktur",
+                            tint = ApotekStatusColors.Warning
+                        )
+                    }
                 }
             }
         }
@@ -355,13 +452,31 @@ fun PbfSuppliersScreen(
                         modifier = Modifier.testTag("pbf_filter_multi")
                     )
                 }
+                if (totalDueAlertInvoices > 0) {
+                    item(key = "filter_due_alert") {
+                        FilterChip(
+                            selected = filterMode == PbfFilterMode.DueAlertOnly,
+                            onClick = {
+                                filterMode = if (filterMode == PbfFilterMode.DueAlertOnly) {
+                                    PbfFilterMode.All
+                                } else {
+                                    PbfFilterMode.DueAlertOnly
+                                }
+                            },
+                            label = { Text("Jatuh Tempo ($totalDueAlertInvoices)") },
+                            modifier = Modifier.testTag("pbf_filter_due_alert")
+                        )
+                    }
+                }
                 items(
                     items = pbfOptions,
-                    key = { "sup_${it.supplierName.lowercase()}" }
+                    key = { "sup_${it.supplierName.lowercase()}" },
+                    contentType = { "pbf_supplier_chip" }
                 ) { option ->
                     val optionKey = MedicineMatcher.normalizeSupplierKey(option.supplierName)
                     val selectedKey = selectedSupplierName?.let { MedicineMatcher.normalizeSupplierKey(it) }
                     val isSelected = selectedKey != null && optionKey == selectedKey
+                    val supDueAlert = supplierDueMap[optionKey]?.alertCount ?: 0
                     FilterChip(
                         selected = isSelected,
                         onClick = {
@@ -371,7 +486,10 @@ fun PbfSuppliersScreen(
                                 PbfFilterMode.SpecificSupplier(option.supplierName)
                             }
                         },
-                        label = { Text("${option.supplierName} (${option.medicineCount})") },
+                        label = {
+                            val suffix = if (supDueAlert > 0) " • $supDueAlert TOP" else ""
+                            Text("${option.supplierName} (${option.medicineCount})$suffix")
+                        },
                         modifier = Modifier.testTag("pbf_filter_chip_$optionKey")
                     )
                 }
@@ -425,6 +543,7 @@ fun PbfSuppliersScreen(
                 MedicinePbfCard(
                     group = group,
                     selectedSupplier = selectedSupplierName,
+                    invoicePreviewMap = latestInvoicePreviewMap,
                     onClick = { selectedGroupKey = group.key }
                 )
             }
@@ -469,7 +588,8 @@ fun PbfSuppliersScreen(
         InvoiceArchiveAndPriceSheet(
             invoices = invoiceArchives,
             priceComparisons = priceComparisons,
-            initialShowPriceCompare = true,
+            initialShowPriceCompare = !openArchiveInInvoicesTab,
+            onToggleInvoicePaid = onToggleInvoicePaid,
             onDismiss = { showArchivePriceSheet = false }
         )
     }
@@ -479,6 +599,7 @@ fun PbfSuppliersScreen(
 private fun MedicinePbfCard(
     group: MedicinePbfGroup,
     selectedSupplier: String?,
+    invoicePreviewMap: Map<Pair<String, String>, ResolvedBatchProvenance>,
     onClick: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -572,10 +693,19 @@ private fun MedicinePbfCard(
         HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.35f))
 
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            val medGroupKey = remember(group.medicineName) {
+                MedicineMatcher.canonicalGroupKey(group.medicineName)
+            }
             group.pbfSources.forEach { source ->
+                val supKey = remember(source.supplierName) {
+                    MedicineMatcher.normalizeSupplierKey(source.supplierName)
+                        .ifBlank { source.supplierName.trim().lowercase() }
+                }
+                val invoiceProvenance = invoicePreviewMap[medGroupKey to supKey]
                 PbfSourceRow(
                     source = source,
-                    isHighlighted = isSinglePbfFiltered
+                    isHighlighted = isSinglePbfFiltered,
+                    invoiceProvenance = invoiceProvenance
                 )
             }
         }
@@ -604,7 +734,8 @@ private fun MedicinePbfCard(
 @Composable
 private fun PbfSourceRow(
     source: PbfSourceBreakdown,
-    isHighlighted: Boolean
+    isHighlighted: Boolean,
+    invoiceProvenance: ResolvedBatchProvenance? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val bgColor = if (isHighlighted) {
@@ -712,5 +843,27 @@ private fun PbfSourceRow(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis
         )
+
+        if (invoiceProvenance != null && invoiceProvenance.hasInvoiceInfo) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_receipt),
+                    contentDescription = null,
+                    tint = colorScheme.primary,
+                    modifier = Modifier.size(13.dp)
+                )
+                Text(
+                    text = invoiceProvenance.formattedCompactBadge(),
+                    style = MonoLabelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }

@@ -1219,3 +1219,134 @@ test("OTA app_config/latest_release: signed-in users can get; unauth, list, and 
   );
 });
 
+test("Invoice detail & batch provenance fields: valid enriched payloads succeed; invalid bounds fail", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const ts = pastDate(5000);
+
+  await assertSucceeds(
+    aliceDb.collection("warehouses").doc(WAREHOUSE_ID).set({
+      name: "Gudang ApotekKu",
+      ownerId: ALICE_UID,
+      inviteCode: INVITE_CODE,
+      memberUids: [ALICE_UID],
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Enriched medicine batch with invoiceNumber, invoiceDateIso, dueDateIso succeeds
+  await assertSucceeds(
+    aliceDb
+      .collection("warehouses")
+      .doc(WAREHOUSE_ID)
+      .collection("medicines")
+      .doc("med_prov")
+      .set({
+        warehouseId: WAREHOUSE_ID,
+        memberUids: [ALICE_UID],
+        barcode: "8991234560001",
+        name: "Sanmol Forte",
+        genericName: "Paracetamol",
+        category: "Tablet/Kapsul",
+        unit: "Box",
+        rackLocation: "Rak A-01",
+        buyPrice: 28000,
+        stock: 10,
+        minStock: 2,
+        batchNumber: "SNM-01",
+        supplierName: "PT Bina San Prima",
+        manufacturer: "PT Sanbe Farma",
+        expiryDateMillis: Date.now() + 86400000 * 300,
+        batches: [
+          {
+            batchNumber: "SNM-01",
+            expiryDateMillis: Date.now() + 86400000 * 300,
+            stock: 10,
+            supplierName: "PT Bina San Prima",
+            buyPrice: 28000,
+            invoiceNumber: "INV-2026-088",
+            invoiceDateIso: "2026-12-01",
+            dueDateIso: "2026-12-31",
+          },
+        ],
+        updatedByUid: ALICE_UID,
+        createdAt: ts,
+        updatedAt: ts,
+      })
+  );
+
+  // Enriched invoice archive header + line fields succeed
+  const enrichedInvoice = {
+    warehouseId: WAREHOUSE_ID,
+    memberUids: [ALICE_UID],
+    invoiceNumber: "INV-2026-088",
+    supplierName: "PT Bina San Prima",
+    totalItems: 1,
+    totalUnits: 10,
+    totalAmount: 280000,
+    invoiceDateIso: "2026-12-01",
+    dueDateIso: "2026-12-31",
+    statedTaxAmount: 30800,
+    statedGrandTotal: 310800,
+    ppnIncludedInLinePrices: true,
+    pageCount: 2,
+    items: [
+      {
+        medicineId: "med_prov",
+        medicineName: "Sanmol Forte",
+        quantity: 10,
+        unit: "Box",
+        buyPrice: 28000,
+        batchNumber: "SNM-01",
+        manufacturer: "PT Sanbe Farma",
+        expiryDateMillis: Date.now() + 86400000 * 300,
+        hnaPerUnit: 30000,
+        discountPercent: 6.5,
+        bonusQuantity: 1,
+        lineTotalPrinted: 280000,
+        priceIncludesPpn: true,
+      },
+    ],
+    actorUid: ALICE_UID,
+    actorName: "Apoteker Alice",
+    createdAt: ts,
+    updatedAt: ts,
+  };
+
+  await assertSucceeds(
+    aliceDb
+      .collection("warehouses")
+      .doc(WAREHOUSE_ID)
+      .collection("invoices")
+      .doc("inv_enriched")
+      .set(enrichedInvoice)
+  );
+
+  // Invalid discount > 95 rejected
+  await assertFails(
+    aliceDb
+      .collection("warehouses")
+      .doc(WAREHOUSE_ID)
+      .collection("invoices")
+      .doc("inv_bad_disc")
+      .set({
+        ...enrichedInvoice,
+        items: [{ ...enrichedInvoice.items[0], discountPercent: 99 }],
+      })
+  );
+
+  // Invalid pageCount > 10 rejected
+  await assertFails(
+    aliceDb
+      .collection("warehouses")
+      .doc(WAREHOUSE_ID)
+      .collection("invoices")
+      .doc("inv_bad_page")
+      .set({
+        ...enrichedInvoice,
+        pageCount: 15,
+      })
+  );
+});
+
+

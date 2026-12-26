@@ -1133,7 +1133,7 @@ internal fun InvoiceReviewLineCard(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun InvoiceExpiryDatePickerDialog(
+internal fun InvoiceExpiryDatePickerDialog(
     initialUtcMillis: Long?,
     onConfirmUtcMillis: (Long) -> Unit,
     onDismiss: () -> Unit

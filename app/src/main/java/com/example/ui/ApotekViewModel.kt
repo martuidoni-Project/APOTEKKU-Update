@@ -22,8 +22,13 @@ import com.example.data.repository.FirestoreWarehouseRepository
 import com.example.data.repository.MovementCleanupMode
 import com.example.util.ApkShareHelper
 import com.example.util.BatchFefoHelper
+import com.example.util.DailyAlertScheduler
+import com.example.util.DailyAlertSnapshot
+import com.example.util.DailyAlertSnapshotStore
 import com.example.util.ExpiryStatus
 import com.example.util.Formatters
+import com.example.util.InvoiceDueDateHelper
+import com.example.util.InvoiceDueStatus
 import com.example.util.LowStockNotifier
 import com.example.util.MedicineMatcher
 import com.example.util.PbfPriceComparisonRow
@@ -120,6 +125,7 @@ class ApotekViewModel(
     private val notifier = LowStockNotifier(appContext)
     private val invoiceAnalyzer by lazy { InvoiceAnalyzer() }
     private val packageAnalyzer by lazy { MedicinePackageAnalyzer() }
+    private var lastAlertSnapshotKey: String = ""
 
     private val _bootstrapDone = MutableStateFlow(false)
     private val _retrySignal = MutableStateFlow(0)
@@ -773,6 +779,41 @@ class ApotekViewModel(
             notifier.notifyLowStock(summary.lowStockMedicines)
         }
 
+        if (bootstrapped && warehouse != null) {
+            val overdueInvs = invoices.filter {
+                InvoiceDueDateHelper.evaluate(it).status == InvoiceDueStatus.OVERDUE
+            }
+            val dueSoonInvs = invoices.filter {
+                InvoiceDueDateHelper.evaluate(it).status == InvoiceDueStatus.DUE_SOON
+            }
+            val snapKey = "${autoNotif}_${summary.lowStockMedicines.size}_${summary.expiredMedicines.size}_${summary.criticalExpiryMedicines.size}_${overdueInvs.size}_${dueSoonInvs.size}_${summary.medicines.size}"
+            if (snapKey != lastAlertSnapshotKey) {
+                lastAlertSnapshotKey = snapKey
+                val snapshot = DailyAlertSnapshot(
+                    autoNotifyEnabled = autoNotif,
+                    lowStockCount = summary.lowStockMedicines.size,
+                    outOfStockCount = summary.lowStockMedicines.count { it.stock <= 0 },
+                    lowStockSamples = summary.lowStockMedicines.take(5).map { med ->
+                        val status = if (med.stock <= 0) "HABIS" else "Sisa ${med.stock} ${med.unit}"
+                        "• ${med.name}: $status"
+                    },
+                    expiredCount = summary.expiredMedicines.size,
+                    criticalExpiryCount = summary.criticalExpiryMedicines.size,
+                    expirySamples = (summary.expiredMedicines + summary.criticalExpiryMedicines).take(5).map { med ->
+                        "• ${med.name} (ED: ${Formatters.formatDateShort(med.expiryDateMillis)})"
+                    },
+                    overdueInvoiceCount = overdueInvs.size,
+                    dueSoonInvoiceCount = dueSoonInvs.size,
+                    invoiceDueSamples = (overdueInvs + dueSoonInvs).take(5).map { inv ->
+                        val info = InvoiceDueDateHelper.evaluate(inv)
+                        "• ${inv.supplierName} (${inv.invoiceNumber}): ${info.badgeLabel}"
+                    },
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+                DailyAlertSnapshotStore.save(appContext, snapshot)
+            }
+        }
+
         ApotekUiState(
             isInitialized = bootstrapped,
             currentUserId = currentUserId,
@@ -928,6 +969,8 @@ class ApotekViewModel(
                         dueDateIso = result.dueDateIso,
                         crossCheckReport = result.crossCheckReport,
                         ppnIncludedInLinePrices = result.ppnIncludedInLinePrices,
+                        statedTaxAmount = result.statedTaxAmount,
+                        statedGrandTotal = result.statedGrandTotal,
                         lines = result.items.mapIndexed { idx, item ->
                             val matchedMed = item.matchedMedicineId?.let { catalogById[it] }
                             val canConvertPack = item.packContentsCount > 1 && item.packContentsUnit.isNotBlank()
@@ -1019,6 +1062,7 @@ class ApotekViewModel(
         invoiceNumber: String,
         supplierName: String,
         lines: List<ReviewInvoiceLine>,
+        metadata: InvoiceIntakeMetadata = InvoiceIntakeMetadata(),
         onSuccess: () -> Unit = {}
     ) {
         val warehouse = uiState.value.activeWarehouse ?: run {
@@ -1053,7 +1097,10 @@ class ApotekViewModel(
                     },
                     retailUnitName = line.retailUnitName.trim().ifBlank { "Strip" },
                     updateCashierTaxMode = line.updateCashierTaxMode,
-                    cashierIncludeTax11 = line.cashierIncludeTax11
+                    cashierIncludeTax11 = line.cashierIncludeTax11,
+                    bonusQuantity = line.bonusQuantity,
+                    lineTotalPrinted = line.lineTotalPrinted,
+                    priceIncludesPpn = line.priceAlreadyIncludesPpn || metadata.ppnIncludedInLinePrices
                 )
             }
             val res = repository.applyInvoiceIntake(
@@ -1063,7 +1110,13 @@ class ApotekViewModel(
                 supplierName = supplierName,
                 items = requests,
                 actorUid = currentUserId,
-                actorName = currentUserName
+                actorName = currentUserName,
+                invoiceDateIso = metadata.invoiceDateIso,
+                dueDateIso = metadata.dueDateIso,
+                statedTaxAmount = metadata.statedTaxAmount,
+                statedGrandTotal = metadata.statedGrandTotal,
+                ppnIncludedInLinePrices = metadata.ppnIncludedInLinePrices,
+                pageCount = metadata.pageCount
             )
             res.onSuccess { count ->
                 _invoiceScanState.value = InvoiceScanUiState.Idle
@@ -1181,9 +1234,14 @@ class ApotekViewModel(
         val warehouse = uiState.value.activeWarehouse ?: return
         viewModelScope.launch {
             val clean = barcode.trim()
-            val localMatch = uiState.value.medicines.firstOrNull {
+            val localCatalog = uiState.value.medicines
+            val localMatch = localCatalog.firstOrNull {
                 it.barcode.equals(clean, ignoreCase = true)
-            } ?: repository.findMedicineByBarcode(warehouse.id, currentUserId, clean)
+            } ?: if (localCatalog.isEmpty()) {
+                repository.findMedicineByBarcode(warehouse.id, currentUserId, clean)
+            } else {
+                null
+            }
 
             if (localMatch != null) {
                 if (quickSubtractOne) {
@@ -1222,7 +1280,8 @@ class ApotekViewModel(
                 memberUids = warehouse.memberUids,
                 medicine = medicine,
                 actorUid = currentUserId,
-                actorName = currentUserName
+                actorName = currentUserName,
+                cachedCatalog = uiState.value.medicines.takeIf { it.isNotEmpty() }
             )
             res.onSuccess { saved ->
                 _snackbar.value = when {
@@ -1255,6 +1314,7 @@ class ApotekViewModel(
             return
         }
         viewModelScope.launch {
+            val knownSuppliers = uiState.value.availableSuppliers
             val res = repository.adjustStock(
                 warehouseId = warehouse.id,
                 memberUids = warehouse.memberUids,
@@ -1265,7 +1325,8 @@ class ApotekViewModel(
                 actorName = currentUserName,
                 newBatchNumber = newBatchNumber,
                 newExpiryMillis = newExpiryMillis,
-                newSupplierName = newSupplierName
+                newSupplierName = newSupplierName,
+                knownSuppliers = knownSuppliers
             )
             res.onSuccess { updated ->
                 _snackbar.value = "Stok ${updated.name} kini ${updated.stock} ${updated.unit}"
@@ -1429,15 +1490,42 @@ class ApotekViewModel(
         }
     }
 
+    fun toggleInvoicePaidStatus(invoice: InvoiceArchiveRecord) {
+        val warehouse = uiState.value.activeWarehouse ?: run {
+            _snackbar.value = "Gudang belum siap. Tunggu sebentar."
+            return
+        }
+        val targetPaid = !invoice.isPaid
+        viewModelScope.launch {
+            val res = repository.setInvoicePaidStatus(
+                warehouseId = warehouse.id,
+                invoiceId = invoice.id,
+                isPaid = targetPaid
+            )
+            res.onSuccess {
+                _snackbar.value = if (targetPaid) {
+                    "Faktur ${invoice.invoiceNumber} ditandai Lunas"
+                } else {
+                    "Faktur ${invoice.invoiceNumber} diubah ke Belum Lunas"
+                }
+            }.onFailure { err ->
+                _snackbar.value = err.localizedMessage ?: "Gagal memperbarui status pembayaran faktur"
+            }
+        }
+    }
+
     fun toggleAutoNotification(enabled: Boolean) {
         viewModelScope.launch {
             repository.setAutoLowStockNotification(enabled)
+            DailyAlertSnapshotStore.updateAutoNotifyEnabled(appContext, enabled)
             if (enabled) {
+                DailyAlertScheduler.schedule(appContext)
                 val low = uiState.value.lowStockMedicines
                 if (low.isNotEmpty()) notifier.notifyLowStock(low)
-                _snackbar.value = "Notifikasi otomatis stok menipis diaktifkan"
+                _snackbar.value = "Notifikasi otomatis harian diaktifkan"
             } else {
-                _snackbar.value = "Notifikasi otomatis stok menipis dimatikan"
+                DailyAlertScheduler.cancel(appContext)
+                _snackbar.value = "Notifikasi otomatis harian dimatikan"
             }
         }
     }
@@ -1445,11 +1533,29 @@ class ApotekViewModel(
     fun triggerManualAlertCheck() {
         val low = uiState.value.lowStockMedicines
         val critical = uiState.value.expiredMedicines + uiState.value.criticalExpiryMedicines
+        val overdueInvs = uiState.value.invoiceArchives.filter {
+            InvoiceDueDateHelper.evaluate(it).status == InvoiceDueStatus.OVERDUE
+        }
+        val dueSoonInvs = uiState.value.invoiceArchives.filter {
+            InvoiceDueDateHelper.evaluate(it).status == InvoiceDueStatus.DUE_SOON
+        }
         if (low.isNotEmpty()) notifier.notifyLowStock(low)
         if (critical.isNotEmpty()) notifier.notifyExpiryWarning(critical)
+        if (overdueInvs.isNotEmpty() || dueSoonInvs.isNotEmpty()) {
+            notifier.notifyInvoiceDueDates(
+                overdueCount = overdueInvs.size,
+                dueSoonCount = dueSoonInvs.size,
+                sampleLines = (overdueInvs + dueSoonInvs).map { inv ->
+                    val info = InvoiceDueDateHelper.evaluate(inv)
+                    "• ${inv.supplierName} (${inv.invoiceNumber}): ${info.badgeLabel}"
+                }
+            )
+        }
         _snackbar.value = when {
-            low.isEmpty() && critical.isEmpty() -> "Semua stok & masa kadaluarsa gudang dalam kondisi aman"
-            else -> "Peringatan dikirim: ${low.size} stok menipis, ${critical.size} ED kritis"
+            low.isEmpty() && critical.isEmpty() && overdueInvs.isEmpty() && dueSoonInvs.isEmpty() ->
+                "Semua stok, kadaluarsa & jatuh tempo faktur dalam kondisi aman"
+            else ->
+                "Peringatan dikirim: ${low.size} restok, ${critical.size} ED kritis, ${overdueInvs.size + dueSoonInvs.size} faktur TOP"
         }
     }
 

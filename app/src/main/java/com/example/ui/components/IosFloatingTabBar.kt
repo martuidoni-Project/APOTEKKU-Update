@@ -40,7 +40,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -95,8 +94,8 @@ fun IosFloatingTabBar(
     } else {
         Brush.verticalGradient(
             colors = listOf(
-                colorScheme.surfaceContainerLowest.copy(alpha = 0.97f),
-                colorScheme.surfaceContainerLow.copy(alpha = 0.93f)
+                colorScheme.surfaceContainerLowest,
+                colorScheme.surfaceContainerLowest.copy(alpha = 0.98f)
             )
         )
     }
@@ -111,8 +110,8 @@ fun IosFloatingTabBar(
     } else {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.95f),
-                colorScheme.outlineVariant.copy(alpha = 0.55f)
+                colorScheme.outline.copy(alpha = 0.34f),
+                colorScheme.outline.copy(alpha = 0.44f)
             )
         )
     }
@@ -127,8 +126,8 @@ fun IosFloatingTabBar(
     } else {
         Brush.verticalGradient(
             colors = listOf(
-                colorScheme.primaryContainer.copy(alpha = 0.96f),
-                colorScheme.primaryContainer.copy(alpha = 0.72f)
+                colorScheme.primaryContainer,
+                colorScheme.primaryContainer.copy(alpha = 0.88f)
             )
         )
     }
@@ -143,11 +142,13 @@ fun IosFloatingTabBar(
     } else {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.88f),
+                colorScheme.primary.copy(alpha = 0.40f),
                 colorScheme.primary.copy(alpha = 0.24f)
             )
         )
     }
+
+    val dockBorderWidth = if (isDarkTheme) 1.dp else 1.2.dp
 
     Box(
         modifier = modifier
@@ -162,15 +163,9 @@ fun IosFloatingTabBar(
                 .fillMaxWidth()
                 .widthIn(max = 540.dp)
                 .height(66.dp)
-                .shadow(
-                    elevation = if (isDarkTheme) 18.dp else 14.dp,
-                    shape = CircleShape,
-                    ambientColor = Color.Black.copy(alpha = if (isDarkTheme) 0.52f else 0.16f),
-                    spotColor = Color.Black.copy(alpha = if (isDarkTheme) 0.42f else 0.14f)
-                )
                 .clip(CircleShape)
                 .background(dockGradient, CircleShape)
-                .border(1.dp, dockBorderBrush, CircleShape)
+                .border(dockBorderWidth, dockBorderBrush, CircleShape)
                 .padding(horizontal = 5.dp, vertical = 5.dp)
                 .testTag("ios_floating_tab_bar")
         ) {

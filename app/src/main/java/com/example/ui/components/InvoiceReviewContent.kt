@@ -67,6 +67,7 @@ import com.example.data.ai.InvoiceIntelligenceHelper
 import com.example.data.local.cashier.CashierCalculations
 import com.example.data.local.cashier.CashierProduct
 import com.example.data.remote.Medicine
+import com.example.ui.InvoiceIntakeMetadata
 import com.example.ui.InvoiceScanUiState
 import com.example.ui.ReviewInvoiceLine
 import com.example.ui.theme.ApotekStatusColors
@@ -116,10 +117,23 @@ internal fun ColumnScope.InvoiceReviewContent(
     onAppendCameraPage: () -> Unit,
     onAppendGalleryPages: () -> Unit,
     onRetake: () -> Unit,
-    onConfirmIntake: (invoiceNumber: String, supplierName: String, lines: List<ReviewInvoiceLine>) -> Unit
+    onConfirmIntake: (
+        invoiceNumber: String,
+        supplierName: String,
+        lines: List<ReviewInvoiceLine>,
+        metadata: InvoiceIntakeMetadata
+    ) -> Unit
 ) {
     var invoiceNumber by remember(scanState) { mutableStateOf(scanState.invoiceNumber) }
     var supplierName by remember(scanState) { mutableStateOf(scanState.supplierName) }
+    var invoiceDateInput by remember(scanState) {
+        mutableStateOf(InvoiceAnalyzer.formatIsoToDisplayInput(scanState.invoiceDateIso))
+    }
+    var dueDateInput by remember(scanState) {
+        mutableStateOf(InvoiceAnalyzer.formatIsoToDisplayInput(scanState.dueDateIso))
+    }
+    var showInvoiceDatePicker by remember { mutableStateOf(false) }
+    var showDueDatePicker by remember { mutableStateOf(false) }
     var showRetakeConfirm by remember { mutableStateOf(false) }
     var priceBasis by remember(scanState) { mutableStateOf(InvoicePriceBasis.NETTO) }
     val includePpnInPrices = priceBasis.addPpnToStoredPrice
@@ -248,23 +262,68 @@ internal fun ColumnScope.InvoiceReviewContent(
                     )
                 }
 
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = invoiceDateInput,
+                        onValueChange = { invoiceDateInput = it.take(20) },
+                        label = { Text("Tgl. Faktur") },
+                        placeholder = { Text("DD/MM/YYYY") },
+                        singleLine = true,
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showInvoiceDatePicker = true },
+                                modifier = Modifier.testTag("invoice_date_picker_button")
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_schedule),
+                                    contentDescription = "Pilih tanggal faktur"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("invoice_date_input")
+                    )
+                    OutlinedTextField(
+                        value = dueDateInput,
+                        onValueChange = { dueDateInput = it.take(20) },
+                        label = { Text("Jatuh Tempo (TOP)") },
+                        placeholder = { Text("DD/MM/YYYY") },
+                        singleLine = true,
+                        trailingIcon = {
+                            IconButton(
+                                onClick = { showDueDatePicker = true },
+                                modifier = Modifier.testTag("invoice_due_date_picker_button")
+                            ) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_schedule),
+                                    contentDescription = "Pilih tanggal jatuh tempo"
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("invoice_due_date_input")
+                    )
+                }
+
                 // Multi-page status & append photo controls
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val dateText = buildString {
+                    val headerMetaText = buildString {
                         append("${scanState.pageCount} hal.")
-                        scanState.invoiceDateIso?.let { iso ->
-                            append(" • Tgl ${InvoiceAnalyzer.formatIsoToDisplayInput(iso)}")
+                        scanState.statedTaxAmount?.takeIf { it > 0L }?.let { tax ->
+                            append(" • PPN ${Formatters.formatRupiah(tax)}")
                         }
-                        scanState.dueDateIso?.let { iso ->
-                            append(" • TOP ${InvoiceAnalyzer.formatIsoToDisplayInput(iso)}")
+                        scanState.statedGrandTotal?.takeIf { it > 0L }?.let { grand ->
+                            append(" • Total ${Formatters.formatRupiah(grand)}")
                         }
                     }
                     Text(
-                        text = dateText,
+                        text = headerMetaText,
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -574,7 +633,21 @@ internal fun ColumnScope.InvoiceReviewContent(
                         )
                     }
                 }
-                onConfirmIntake(invoiceNumber, supplierName, resolvedLines)
+                val resolvedInvoiceDateIso = InvoiceAnalyzer.normalizeFlexibleExpiryToIso(invoiceDateInput)
+                    ?: scanState.invoiceDateIso
+                val resolvedDueDateIso = InvoiceAnalyzer.normalizeFlexibleExpiryToIso(dueDateInput)
+                    ?: scanState.dueDateIso
+                val metadata = InvoiceIntakeMetadata(
+                    invoiceDateIso = resolvedInvoiceDateIso,
+                    dueDateIso = resolvedDueDateIso,
+                    statedTaxAmount = scanState.statedTaxAmount ?: scanState.crossCheckReport?.statedTaxAmount,
+                    statedGrandTotal = scanState.statedGrandTotal ?: scanState.crossCheckReport?.statedGrandTotal,
+                    ppnIncludedInLinePrices = allLinesAlreadyIncludePpn ||
+                        priceBasis == InvoicePriceBasis.INCLUDED_PPN ||
+                        priceBasis == InvoicePriceBasis.ADD_PPN_11,
+                    pageCount = scanState.pageCount
+                )
+                onConfirmIntake(invoiceNumber, supplierName, resolvedLines, metadata)
             },
             enabled = canConfirm,
             modifier = Modifier
@@ -592,6 +665,32 @@ internal fun ColumnScope.InvoiceReviewContent(
                 overflow = TextOverflow.Ellipsis
             )
         }
+    }
+
+    if (showInvoiceDatePicker) {
+        InvoiceExpiryDatePickerDialog(
+            initialUtcMillis = InvoiceAnalyzer.isoToUtcPickerMillis(invoiceDateInput)
+                ?: InvoiceAnalyzer.isoToUtcPickerMillis(scanState.invoiceDateIso),
+            onConfirmUtcMillis = { utcMillis ->
+                val iso = InvoiceAnalyzer.utcPickerMillisToIso(utcMillis)
+                invoiceDateInput = InvoiceAnalyzer.formatIsoToDisplayInput(iso)
+                showInvoiceDatePicker = false
+            },
+            onDismiss = { showInvoiceDatePicker = false }
+        )
+    }
+
+    if (showDueDatePicker) {
+        InvoiceExpiryDatePickerDialog(
+            initialUtcMillis = InvoiceAnalyzer.isoToUtcPickerMillis(dueDateInput)
+                ?: InvoiceAnalyzer.isoToUtcPickerMillis(scanState.dueDateIso),
+            onConfirmUtcMillis = { utcMillis ->
+                val iso = InvoiceAnalyzer.utcPickerMillisToIso(utcMillis)
+                dueDateInput = InvoiceAnalyzer.formatIsoToDisplayInput(iso)
+                showDueDatePicker = false
+            },
+            onDismiss = { showDueDatePicker = false }
+        )
     }
 
     if (showRetakeConfirm) {

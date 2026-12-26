@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -362,7 +363,8 @@ fun CashierScreen(
                                     ) {
                                         items(
                                             items = filteredProducts,
-                                            key = { it.medicineId }
+                                            key = { it.medicineId },
+                                            contentType = { "cashier_product_card" }
                                         ) { product ->
                                             val packKey = CashierCalculations.cartKeyFor(product.medicineId, isRetail = false)
                                             val retailKey = CashierCalculations.cartKeyFor(product.medicineId, isRetail = true)
@@ -399,7 +401,11 @@ fun CashierScreen(
                                 Surface(
                                     shape = IosPillShape,
                                     color = MaterialTheme.colorScheme.primary,
-                                    shadowElevation = 6.dp,
+                                    shadowElevation = 0.dp,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                    ),
                                     onClick = { showCheckoutSheet = true },
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
@@ -516,7 +522,11 @@ fun CashierScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(uiState.allSales, key = { it.id }) { sale ->
+                            items(
+                                items = uiState.allSales,
+                                key = { it.id },
+                                contentType = { "cashier_sale_row" }
+                            ) { sale ->
                                 CashierHistoryRow(
                                     sale = sale,
                                     onOpenReceipt = { viewingReceipt = sale },
@@ -680,7 +690,12 @@ private fun CashierTabItem(
         } else {
             MaterialTheme.colorScheme.surfaceContainerLow
         },
-        shadowElevation = if (selected) 1.dp else 0.dp,
+        shadowElevation = 0.dp,
+        border = if (selected) {
+            BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+        } else {
+            null
+        },
         modifier = modifier
             .minimumInteractiveComponentSize()
             .defaultMinSize(minHeight = 48.dp)
