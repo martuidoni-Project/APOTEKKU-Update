@@ -650,10 +650,15 @@ class InvoiceAnalyzer {
             "nov" to 11, "november" to 11,
             "des" to 12, "desember" to 12, "dec" to 12, "december" to 12
         )
-        private val HTTP_AUTH_REGEX = Regex("\\b(?:401|403)\\b")
+        private val HTTP_401_REGEX = Regex("\\b401\\b")
+        private val HTTP_403_REGEX = Regex("\\b403\\b")
+        private val HTTP_404_REGEX = Regex("\\b404\\b")
         private val HTTP_SERVER_BUSY_REGEX = Regex("\\b(?:500|502|503|504)\\b")
         private val HTTP_429_REGEX = Regex("\\b429\\b")
         private val HTTP_400_REGEX = Regex("\\b400\\b")
+        private val SAFE_ERROR_REASON_REGEX = Regex(
+            "\\b(?:PERMISSION_DENIED|UNAUTHENTICATED|API_KEY_[A-Z_]+|SERVICE_DISABLED|BILLING_DISABLED|APP_CHECK_[A-Z_]+|FIREBASE_APP_CHECK[A-Z_]*|RECAPTCHA_[A-Z_]+|KEY_TYPE_INVALID|PACKAGE_NAME_MISMATCH|SITE_KEY_INVALID|INVALID_APP_CHECK|TOO_MANY_ATTEMPTS|RESOURCE_EXHAUSTED|NOT_FOUND)\\b"
+        )
 
         private fun daysInMonth(year: Int, month: Int): Int {
             return when (month) {
@@ -862,13 +867,47 @@ class InvoiceAnalyzer {
             throw lastFailure ?: IllegalStateException("Permintaan AI gagal setelah $maxAttempts percobaan.")
         }
 
+        private fun extractSafeAiErrorCode(
+            rawCombined: String,
+            lowerCombined: String,
+            chain: List<Throwable>
+        ): String? {
+            val matchedReason = SAFE_ERROR_REASON_REGEX.find(rawCombined)?.value
+            if (matchedReason != null) return matchedReason
+
+            return when {
+                "recaptcha" in lowerCombined && ("too many" in lowerCombined || "throttle" in lowerCombined) -> "RECAPTCHA_THROTTLE"
+                "recaptcha" in lowerCombined && ("invalid" in lowerCombined || "mismatch" in lowerCombined) -> "RECAPTCHA_KEY_INVALID"
+                "recaptcha" in lowerCombined -> "RECAPTCHA_ERROR"
+                "app check" in lowerCombined || "appcheck" in lowerCombined -> {
+                    when {
+                        "too many" in lowerCombined || "throttle" in lowerCombined -> "APP_CHECK_THROTTLE"
+                        "expired" in lowerCombined -> "APP_CHECK_EXPIRED"
+                        "invalid" in lowerCombined -> "APP_CHECK_INVALID"
+                        HTTP_403_REGEX.containsMatchIn(lowerCombined) -> "APP_CHECK_403"
+                        else -> "APP_CHECK_ERROR"
+                    }
+                }
+                HTTP_403_REGEX.containsMatchIn(lowerCombined) -> "HTTP_403"
+                HTTP_401_REGEX.containsMatchIn(lowerCombined) -> "HTTP_401"
+                HTTP_404_REGEX.containsMatchIn(lowerCombined) -> "HTTP_404"
+                "permission denied" in lowerCombined -> "PERMISSION_DENIED"
+                "api key" in lowerCombined || "api_key" in lowerCombined -> "API_KEY_ERROR"
+                chain.any { it::class.java.simpleName.contains("AppCheck", ignoreCase = true) } -> "APP_CHECK_EXCEPTION"
+                else -> null
+            }
+        }
+
         fun formatIndonesianAiError(
             error: Throwable,
             defaultMessage: String = "Gagal membaca foto faktur. Pastikan tulisan terlihat jelas lalu coba lagi."
         ): String {
             val chain = generateSequence(error) { it.cause }.take(5).toList()
-            val combinedMsg = chain.joinToString(" | ") { it.message.orEmpty() }.lowercase(Locale.US)
+            val rawCombined = chain.joinToString(" | ") { it.message.orEmpty() }
+            val combinedMsg = rawCombined.lowercase(Locale.US)
             val firstRawMessage = chain.firstNotNullOfOrNull { it.message?.trim()?.takeIf { m -> m.isNotEmpty() } }.orEmpty()
+            val safeCode = extractSafeAiErrorCode(rawCombined, combinedMsg, chain)
+            val codeSuffix = safeCode?.let { " (Kode: $it)" }.orEmpty()
 
             if ("tidak ada daftar obat" in combinedMsg ||
                 "nama obat tidak terbaca" in combinedMsg ||
@@ -879,11 +918,49 @@ class InvoiceAnalyzer {
                 return firstRawMessage.ifBlank { defaultMessage }
             }
 
-            if ("app check" in combinedMsg ||
-                "permission denied" in combinedMsg ||
-                HTTP_AUTH_REGEX.containsMatchIn(combinedMsg)
+            val isAppCheckOrRecaptcha = "app check" in combinedMsg ||
+                "appcheck" in combinedMsg ||
+                "recaptcha" in combinedMsg ||
+                "attestation" in combinedMsg ||
+                chain.any {
+                    val name = it::class.java.simpleName.lowercase(Locale.US)
+                    "appcheck" in name || "recaptcha" in name
+                }
+
+            if (isAppCheckOrRecaptcha) {
+                if ("too many" in combinedMsg || "throttle" in combinedMsg || "rate" in combinedMsg || "429" in combinedMsg) {
+                    return "Verifikasi keamanan sementara dibatasi karena terlalu banyak percobaan. Tunggu beberapa menit lalu coba lagi.$codeSuffix"
+                }
+                if ("network" in combinedMsg ||
+                    "unable to resolve host" in combinedMsg ||
+                    "failed to connect" in combinedMsg ||
+                    "timeout" in combinedMsg ||
+                    "timed out" in combinedMsg ||
+                    "unavailable" in combinedMsg
+                ) {
+                    return "Verifikasi keamanan gagal menjangkau server Google karena koneksi internet terganggu. Periksa jaringan lalu coba lagi.$codeSuffix"
+                }
+                return "Verifikasi keamanan aplikasi (App Check/reCAPTCHA) ditolak. Pastikan tanggal & waktu HP otomatis, Google Play Services terbaru, dan aplikasi memakai versi APK terbaru.$codeSuffix"
+            }
+
+            if ("permission denied" in combinedMsg ||
+                "permission_denied" in combinedMsg ||
+                "service_disabled" in combinedMsg ||
+                "billing_disabled" in combinedMsg ||
+                "api_key" in combinedMsg ||
+                "api key" in combinedMsg ||
+                "blocked" in combinedMsg ||
+                HTTP_403_REGEX.containsMatchIn(combinedMsg)
             ) {
-                return "Verifikasi keamanan aplikasi ke layanan AI gagal. Tutup lalu buka kembali aplikasi dan coba lagi."
+                return "Akses aplikasi ke layanan AI ditolak server (bukan masalah sementara, menutup lalu membuka aplikasi tidak akan memperbaikinya). Laporkan kode berikut agar konfigurasi keamanan/layanan diperiksa.$codeSuffix"
+            }
+
+            if ("unauthenticated" in combinedMsg || HTTP_401_REGEX.containsMatchIn(combinedMsg)) {
+                return "Otorisasi aplikasi ke layanan AI ditolak. Pastikan tanggal & waktu HP otomatis dan perbarui aplikasi ke versi terbaru.$codeSuffix"
+            }
+
+            if (HTTP_404_REGEX.containsMatchIn(combinedMsg) || "model not found" in combinedMsg) {
+                return "Model layanan AI sementara tidak ditemukan atau sedang diperbarui. Perbarui aplikasi ke versi terbaru lalu coba lagi.$codeSuffix"
             }
 
             if (chain.any {

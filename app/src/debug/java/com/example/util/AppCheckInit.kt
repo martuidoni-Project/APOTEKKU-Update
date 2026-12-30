@@ -41,10 +41,12 @@ fun configureAppCheck(context: Context, intent: Intent?) {
         )
 
         if (!debugToken.isNullOrEmpty()) {
+            // CRITICAL: MUST use commit() instead of apply() so the secret is written
+            // synchronously before DebugAppCheckProviderFactory reads it.
             prefs.edit()
                 .putString(DEBUG_SECRET_KEY, debugToken)
                 .putBoolean(DEBUG_INTENT_MARKER_KEY, true)
-                .apply()
+                .commit()
             Log.d(TAG, "App Check debug secret configured successfully from launch intent.")
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                 DebugAppCheckProviderFactory.getInstance()
@@ -58,9 +60,13 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             )
         } else if (siteKey != null) {
             // Physical device running a shared/exported debug APK without harness debug token:
-            // clear any self-generated unregistered debug secret and attest via reCAPTCHA Enterprise.
-            if (prefs.contains(DEBUG_SECRET_KEY)) {
-                prefs.edit().remove(DEBUG_SECRET_KEY).apply()
+            // clear any self-generated unregistered debug secret and stale marker synchronously,
+            // then attest via reCAPTCHA Enterprise.
+            if (prefs.contains(DEBUG_SECRET_KEY) || prefs.contains(DEBUG_INTENT_MARKER_KEY)) {
+                prefs.edit()
+                    .remove(DEBUG_SECRET_KEY)
+                    .remove(DEBUG_INTENT_MARKER_KEY)
+                    .commit()
             }
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                 RecaptchaAppCheckProviderFactory.getInstance(siteKey)
