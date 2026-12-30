@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -29,15 +30,19 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -53,12 +58,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.vectorResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
@@ -89,17 +100,18 @@ import com.example.ui.components.StockOpnameSheet
 import com.example.ui.components.StockStatusPill
 import com.example.ui.theme.ApotekStatusColors
 import com.example.ui.theme.MonoLabelSmall
+import com.example.ui.theme.TabularTitleSmall
 import com.example.util.BatchFefoHelper
 import com.example.util.Formatters
 import com.example.util.MedicineMatcher
 import kotlinx.coroutines.delay
 
-private val InventoryCardShape = RoundedCornerShape(18.dp)
+private val InventoryCardShape = RoundedCornerShape(20.dp)
 private val InventoryActionShape = RoundedCornerShape(12.dp)
 
 private enum class InventoryFilter(val label: String) {
     ALL("Semua"),
-    LOW_STOCK("Stok Menipis"),
+    LOW_STOCK("Menipis"),
     OUT_OF_STOCK("Habis")
 }
 
@@ -286,7 +298,7 @@ fun InventoryScreen(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 104.dp),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 104.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Warehouse KPI Summary Strip
@@ -296,17 +308,17 @@ fun InventoryScreen(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     MetricHighlightCard(
-                        title = "Total SKU Obat",
-                        value = "${displayItems.size} Item",
-                        subtitle = "$totalUnits unit di rak gudang",
+                        title = "Total SKU",
+                        value = "${displayItems.size}",
+                        subtitle = "$totalUnits unit tersimpan",
                         icon = ImageVector.vectorResource(R.drawable.ic_medication),
                         accentColor = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f)
                     )
                     MetricHighlightCard(
-                        title = "Nilai Aset Gudang",
+                        title = "Aset Gudang",
                         value = Formatters.formatCompactRupiah(totalValuation),
-                        subtitle = "$lowStockCount item perlu restok",
+                        subtitle = "$lowStockCount perlu restok",
                         icon = ImageVector.vectorResource(R.drawable.ic_inventory),
                         accentColor = MaterialTheme.colorScheme.tertiary,
                         modifier = Modifier.weight(1f)
@@ -316,15 +328,31 @@ fun InventoryScreen(
 
             if (lowStockCount > 0) {
                 item(key = "low_stock_banner", contentType = "low_stock_banner") {
+                    val warningColor = ApotekStatusColors.Warning
                     Surface(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .drawBehind {
+                                drawRoundRect(
+                                    color = warningColor,
+                                    topLeft = Offset(0f, size.height * 0.2f),
+                                    size = Size(3.5.dp.toPx(), size.height * 0.6f),
+                                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                                )
+                            }
+                            .border(
+                                width = 0.75.dp,
+                                color = warningColor.copy(alpha = 0.30f),
+                                shape = RoundedCornerShape(16.dp)
+                            ),
+                        shape = RoundedCornerShape(16.dp),
                         color = ApotekStatusColors.WarningBg
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp),
+                                .padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -336,13 +364,13 @@ fun InventoryScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Notifications,
                                     contentDescription = null,
-                                    tint = ApotekStatusColors.Warning,
-                                    modifier = Modifier.size(18.dp)
+                                    tint = warningColor,
+                                    modifier = Modifier.size(17.dp)
                                 )
                                 Text(
-                                    text = "$lowStockCount obat mencapai batas minimum",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = ApotekStatusColors.Warning,
+                                    text = "$lowStockCount obat menipis",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = warningColor,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -354,12 +382,16 @@ fun InventoryScreen(
                             ) {
                                 TextButton(
                                     onClick = onOpenRestockWatch,
+                                    contentPadding = PaddingValues(horizontal = 10.dp),
                                     modifier = Modifier.testTag("banner_open_restock_button")
                                 ) {
-                                    Text("Lihat", color = ApotekStatusColors.Warning, fontWeight = FontWeight.Bold)
+                                    Text("Lihat", color = warningColor, fontWeight = FontWeight.Bold)
                                 }
-                                TextButton(onClick = onCheckAlertsNow) {
-                                    Text("Notif", color = ApotekStatusColors.Warning, fontWeight = FontWeight.Bold)
+                                TextButton(
+                                    onClick = onCheckAlertsNow,
+                                    contentPadding = PaddingValues(horizontal = 10.dp)
+                                ) {
+                                    Text("Notif", color = warningColor, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -367,13 +399,13 @@ fun InventoryScreen(
                 }
             }
 
-            // Search & Single-Row Quick Actions + Tools Menu
+            // Search & Elevated Primary Actions + Tools Menu
             item(key = "search_and_scan", contentType = "search_and_scan") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     IosSearchBar(
                         query = searchQuery,
                         onQueryChange = { searchQuery = it },
-                        placeholder = "Cari obat, pabrik, batch, PBF, barcode...",
+                        placeholder = "Cari obat, batch, PBF, barcode...",
                         modifier = Modifier.testTag("inventory_search_input")
                     )
 
@@ -382,16 +414,28 @@ fun InventoryScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        FilledTonalButton(
+                        Button(
                             onClick = { showInvoiceSheet = true },
-                            shape = MaterialTheme.shapes.medium,
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary,
+                                contentColor = MaterialTheme.colorScheme.onPrimary
+                            ),
+                            elevation = ButtonDefaults.buttonElevation(
+                                defaultElevation = 0.dp,
+                                pressedElevation = 0.dp
+                            ),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(1.15f)
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("warehouse_invoice_photo_button")
                         ) {
-                            Icon(painter = painterResource(R.drawable.ic_receipt), contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(
+                                painter = painterResource(R.drawable.ic_receipt),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
                             Text(
                                 text = when (invoiceScanState) {
@@ -400,31 +444,53 @@ fun InventoryScreen(
                                     else -> "Foto Faktur"
                                 },
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = FontWeight.Bold
                             )
                         }
                         FilledTonalButton(
                             onClick = { showWarehouseScanner = true },
-                            shape = MaterialTheme.shapes.medium,
+                            shape = RoundedCornerShape(14.dp),
                             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(0.95f)
                                 .defaultMinSize(minHeight = 48.dp)
+                                .border(
+                                    width = 0.75.dp,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                                    shape = RoundedCornerShape(14.dp)
+                                )
                                 .testTag("warehouse_scan_button")
                         ) {
-                            Icon(painter = painterResource(R.drawable.ic_qr_scanner), contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(
+                                painter = painterResource(R.drawable.ic_qr_scanner),
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Scan Barcode",
+                                text = "Scan",
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false,
+                                fontWeight = FontWeight.SemiBold
                             )
                         }
                         Box {
                             FilledTonalIconButton(
                                 onClick = { showWarehouseToolsMenu = true },
-                                shape = MaterialTheme.shapes.medium,
-                                modifier = Modifier.testTag("warehouse_more_actions_button")
+                                shape = RoundedCornerShape(14.dp),
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                ),
+                                modifier = Modifier
+                                    .border(
+                                        width = 0.75.dp,
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                        shape = RoundedCornerShape(14.dp)
+                                    )
+                                    .testTag("warehouse_more_actions_button")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.MoreVert,
@@ -514,74 +580,169 @@ fun InventoryScreen(
                 }
             }
 
-            // Stock Filter Chips
-            item(key = "stock_filters", contentType = "filter_row") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(
-                        items = InventoryFilter.entries,
-                        key = { it.name },
-                        contentType = { "inventory_stock_filter_chip" }
-                    ) { filter ->
-                        val count = when (filter) {
-                            InventoryFilter.ALL -> displayItems.size
-                            InventoryFilter.LOW_STOCK -> lowCount
-                            InventoryFilter.OUT_OF_STOCK -> outCount
+            // Compact Pill Filters (Stock Status + Category)
+            item(key = "combined_filters", contentType = "filter_row") {
+                val colorScheme = MaterialTheme.colorScheme
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(
+                            items = InventoryFilter.entries,
+                            key = { it.name },
+                            contentType = { "inventory_stock_filter_chip" }
+                        ) { filter ->
+                            val count = when (filter) {
+                                InventoryFilter.ALL -> displayItems.size
+                                InventoryFilter.LOW_STOCK -> lowCount
+                                InventoryFilter.OUT_OF_STOCK -> outCount
+                            }
+                            val isSelected = activeFilter == filter
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { activeFilter = filter },
+                                shape = CircleShape,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = colorScheme.primaryContainer,
+                                    selectedLabelColor = colorScheme.onPrimaryContainer,
+                                    containerColor = colorScheme.surfaceContainerLowest
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = colorScheme.outlineVariant.copy(alpha = 0.65f),
+                                    selectedBorderColor = colorScheme.primary.copy(alpha = 0.55f)
+                                ),
+                                label = {
+                                    Text(
+                                        text = "${filter.label} ($count)",
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                            )
                         }
-                        FilterChip(
-                            selected = activeFilter == filter,
-                            onClick = { activeFilter = filter },
-                            label = { Text("${filter.label} ($count)") }
-                        )
                     }
-                }
-            }
 
-            // Category Filter Chips
-            item(key = "category_filters", contentType = "filter_row") {
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(
-                        items = categories,
-                        key = { it },
-                        contentType = { "inventory_category_chip" }
-                    ) { category ->
-                        FilterChip(
-                            selected = selectedCategory == category,
-                            onClick = { selectedCategory = category },
-                            label = { Text(category) }
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        items(
+                            items = categories,
+                            key = { it },
+                            contentType = { "inventory_category_chip" }
+                        ) { category ->
+                            val isSelected = selectedCategory == category
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { selectedCategory = category },
+                                shape = CircleShape,
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = colorScheme.secondaryContainer,
+                                    selectedLabelColor = colorScheme.onSecondaryContainer,
+                                    containerColor = colorScheme.surfaceContainerLowest
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                    selectedBorderColor = colorScheme.primary.copy(alpha = 0.35f)
+                                ),
+                                label = {
+                                    Text(
+                                        text = category,
+                                        maxLines = 1,
+                                        softWrap = false,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    val hasActiveFilter = activeFilter != InventoryFilter.ALL ||
+                        selectedCategory != "Semua" ||
+                        searchQuery.isNotBlank()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (hasActiveFilter) {
+                                "${filteredItems.size} dari ${displayItems.size} obat"
+                            } else {
+                                "Daftar Stok • ${filteredItems.size} Obat"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colorScheme.onSurfaceVariant
                         )
+                        if (hasActiveFilter) {
+                            Text(
+                                text = "Reset filter",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = colorScheme.primary,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        activeFilter = InventoryFilter.ALL
+                                        selectedCategory = "Semua"
+                                        searchQuery = ""
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                 }
             }
 
             if (filteredItems.isEmpty()) {
                 item(key = "empty_state", contentType = "empty_state") {
+                    val primaryColor = MaterialTheme.colorScheme.primary
                     Surface(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(top = 16.dp),
-                        shape = MaterialTheme.shapes.large,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow
+                            .padding(top = 12.dp)
+                            .border(
+                                0.75.dp,
+                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                                InventoryCardShape
+                            ),
+                        shape = InventoryCardShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest
                     ) {
                         Column(
-                            modifier = Modifier.padding(24.dp),
+                            modifier = Modifier.padding(28.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(36.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(64.dp)
+                                    .clip(CircleShape)
+                                    .background(primaryColor.copy(alpha = 0.12f))
+                                    .border(1.dp, primaryColor.copy(alpha = 0.25f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Search,
+                                    contentDescription = null,
+                                    tint = primaryColor,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
                             Text(
                                 text = "Obat tidak ditemukan",
                                 style = MaterialTheme.typography.titleMedium,
-                                fontWeight = FontWeight.SemiBold
+                                fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Gunakan kata kunci lain atau scan barcode untuk menambah obat baru",
+                                text = "Coba kata kunci lain, reset filter, atau scan barcode untuk menambah obat baru.",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center
                             )
                         }
                     }
@@ -906,32 +1067,57 @@ private fun InventoryMedicineCard(
 ) {
     val medicine = item.medicine
     val colorScheme = MaterialTheme.colorScheme
-    val disabledBg = colorScheme.surfaceVariant.copy(alpha = 0.55f)
-    val disabledFg = colorScheme.onSurface.copy(alpha = 0.38f)
+    val disabledBg = colorScheme.surfaceVariant.copy(alpha = 0.45f)
+    val disabledFg = colorScheme.onSurface.copy(alpha = 0.34f)
+    val statusAccent = when {
+        medicine.stock <= 0 -> ApotekStatusColors.Danger
+        medicine.stock <= medicine.minStock -> ApotekStatusColors.Warning
+        else -> ApotekStatusColors.Safe
+    }
+    val stockTarget = (medicine.minStock * 3).coerceAtLeast(10)
+    val stockRatio = (medicine.stock.toFloat() / stockTarget.toFloat()).coerceIn(0f, 1f)
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .background(colorScheme.surfaceContainerLowest, InventoryCardShape)
+            .clip(InventoryCardShape)
+            .background(colorScheme.surfaceContainerLowest)
+            .drawBehind {
+                drawRoundRect(
+                    color = statusAccent.copy(alpha = 0.85f),
+                    topLeft = Offset(0f, 14.dp.toPx()),
+                    size = Size(3.5.dp.toPx(), (size.height - 28.dp.toPx()).coerceAtLeast(0f)),
+                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                )
+            }
             .border(
-                0.75.dp,
-                colorScheme.outlineVariant.copy(alpha = 0.55f),
-                InventoryCardShape
+                width = 0.85.dp,
+                color = if (medicine.stock <= medicine.minStock) {
+                    statusAccent.copy(alpha = 0.34f)
+                } else {
+                    colorScheme.outlineVariant.copy(alpha = 0.55f)
+                },
+                shape = InventoryCardShape
             )
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+            .padding(start = 15.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        // Header row: clear name + aligned tabular price
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top
         ) {
-            Column(modifier = Modifier.weight(1f)) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 Text(
                     text = medicine.name,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    maxLines = 1,
+                    color = colorScheme.onSurface,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
@@ -944,29 +1130,44 @@ private fun InventoryMedicineCard(
                 Text(
                     text = item.supplierLabel,
                     style = MaterialTheme.typography.labelSmall,
-                    color = colorScheme.onSurfaceVariant,
+                    color = colorScheme.onSurfaceVariant.copy(alpha = 0.88f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.width(8.dp))
-            Column(horizontalAlignment = Alignment.End) {
+            Spacer(Modifier.width(10.dp))
+            Column(
+                horizontalAlignment = Alignment.End,
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = colorScheme.primary.copy(alpha = 0.12f),
+                    modifier = Modifier.border(
+                        0.6.dp,
+                        colorScheme.primary.copy(alpha = 0.24f),
+                        RoundedCornerShape(10.dp)
+                    )
+                ) {
+                    Text(
+                        text = item.formattedPrice,
+                        style = TabularTitleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = colorScheme.primary,
+                        maxLines = 1,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
                 Text(
-                    text = item.formattedPrice,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
-                    color = colorScheme.primary,
-                    maxLines = 1
-                )
-                Text(
-                    text = "Aset: ${item.formattedTotalValue}",
-                    style = MaterialTheme.typography.labelSmall,
+                    text = "Aset ${item.formattedTotalValue}",
+                    style = MonoLabelSmall,
                     color = colorScheme.onSurfaceVariant,
                     maxLines = 1
                 )
             }
         }
 
+        // Monospace batch / rack / ED telemetry strip
         Text(
             text = item.metaLine,
             style = MonoLabelSmall,
@@ -975,6 +1176,32 @@ private fun InventoryMedicineCard(
             overflow = TextOverflow.Ellipsis
         )
 
+        // Subtle visual stock level indicator bar
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.5.dp)
+                .clip(CircleShape)
+                .background(statusAccent.copy(alpha = 0.14f))
+        ) {
+            if (stockRatio > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(stockRatio)
+                        .height(3.5.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    statusAccent.copy(alpha = 0.72f),
+                                    statusAccent
+                                )
+                            )
+                        )
+                )
+            }
+        }
+
         if (item.batchCount > 1) {
             Box(
                 modifier = Modifier
@@ -982,13 +1209,18 @@ private fun InventoryMedicineCard(
                     .defaultMinSize(minHeight = 48.dp)
                     .clip(InventoryActionShape)
                     .background(colorScheme.primaryContainer.copy(alpha = 0.42f))
+                    .border(
+                        0.6.dp,
+                        colorScheme.primary.copy(alpha = 0.24f),
+                        InventoryActionShape
+                    )
                     .clickable { onViewBatches(item) }
                     .padding(horizontal = 10.dp, vertical = 6.dp)
                     .testTag("view_batches_${medicine.id}"),
                 contentAlignment = Alignment.CenterStart
             ) {
                 Text(
-                    text = "FEFO Aktif: ${item.batchCount} Batch • Terdekat ${medicine.batchNumber} (Ketuk untuk rincian)",
+                    text = "FEFO Aktif: ${item.batchCount} Batch • Terdekat ${medicine.batchNumber}",
                     style = MaterialTheme.typography.labelSmall,
                     fontWeight = FontWeight.SemiBold,
                     color = colorScheme.onPrimaryContainer,
@@ -998,6 +1230,7 @@ private fun InventoryMedicineCard(
             }
         }
 
+        // Status pills + edit/delete controls
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1032,7 +1265,7 @@ private fun InventoryMedicineCard(
                         Icons.Rounded.Edit,
                         contentDescription = "Edit data obat",
                         tint = colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
                 Box(
@@ -1046,17 +1279,18 @@ private fun InventoryMedicineCard(
                         Icons.Rounded.Delete,
                         contentDescription = "Hapus obat",
                         tint = colorScheme.error,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(19.dp)
                     )
                 }
             }
         }
 
+        // Inset cashier pricing strip
         val cashierPackPrice = cashierProduct?.effectiveUnitPrice
             ?: CashierCalculations.suggestSellPrice(medicine.buyPrice)
         val cashierUnitLabel = medicine.unit.ifBlank { "Box" }
         val retailSummary = if (cashierProduct?.hasRetailOption == true) {
-            " • Eceran ${Formatters.formatRupiah(cashierProduct.effectiveRetailPrice)}/${cashierProduct.retailUnitName}"
+            " • Ecer ${Formatters.formatRupiah(cashierProduct.effectiveRetailPrice)}/${cashierProduct.retailUnitName}"
         } else {
             ""
         }
@@ -1069,12 +1303,17 @@ private fun InventoryMedicineCard(
         }
         Surface(
             onClick = { onEditCashierPrice(medicine) },
-            shape = RoundedCornerShape(10.dp),
-            color = colorScheme.surfaceContainerLow,
+            shape = RoundedCornerShape(12.dp),
+            color = colorScheme.surfaceContainerLow.copy(alpha = 0.78f),
             modifier = Modifier
                 .fillMaxWidth()
                 .defaultMinSize(minHeight = 48.dp)
                 .minimumInteractiveComponentSize()
+                .border(
+                    0.6.dp,
+                    colorScheme.outlineVariant.copy(alpha = 0.45f),
+                    RoundedCornerShape(12.dp)
+                )
                 .testTag("inventory_cashier_price_${medicine.id}")
         ) {
             Column(
@@ -1090,11 +1329,11 @@ private fun InventoryMedicineCard(
                 ) {
                     Text(
                         text = if (cashierPackPrice > 0L) {
-                            "Kasir: ${Formatters.formatRupiah(cashierPackPrice)}/$cashierUnitLabel$retailSummary"
+                            "Kasir ${Formatters.formatRupiah(cashierPackPrice)}/$cashierUnitLabel$retailSummary"
                         } else {
-                            "Kasir: Harga jual belum diatur"
+                            "Harga jual kasir belum diatur"
                         },
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MonoLabelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = colorScheme.onSurface,
                         maxLines = 1,
@@ -1103,10 +1342,13 @@ private fun InventoryMedicineCard(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Atur Harga",
+                        text = "Atur",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
-                        color = colorScheme.primary
+                        color = colorScheme.primary,
+                        modifier = Modifier
+                            .background(colorScheme.primary.copy(alpha = 0.12f), CircleShape)
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
                     )
                 }
                 Row(
@@ -1144,8 +1386,7 @@ private fun InventoryMedicineCard(
             }
         }
 
-        HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.4f))
-
+        // Bottom quick stock action row
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1156,11 +1397,12 @@ private fun InventoryMedicineCard(
                 enabled = medicine.stock > 0,
                 containerColor = ApotekStatusColors.DangerBg,
                 contentColor = ApotekStatusColors.Danger,
+                borderColor = ApotekStatusColors.Danger.copy(alpha = 0.24f),
                 disabledContainerColor = disabledBg,
                 disabledContentColor = disabledFg,
                 bold = true,
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 50.dp, minHeight = 48.dp)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .testTag("quick_minus_one_${medicine.id}"),
                 onClick = { onQuickAdjust(medicine.id, -1, "Pengeluaran Cepat Gudang (-1)") }
             )
@@ -1169,11 +1411,12 @@ private fun InventoryMedicineCard(
                 enabled = medicine.stock >= 5,
                 containerColor = ApotekStatusColors.DangerBg,
                 contentColor = ApotekStatusColors.Danger,
+                borderColor = ApotekStatusColors.Danger.copy(alpha = 0.24f),
                 disabledContainerColor = disabledBg,
                 disabledContentColor = disabledFg,
                 bold = true,
                 modifier = Modifier
-                    .defaultMinSize(minWidth = 50.dp, minHeight = 48.dp)
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                     .testTag("quick_minus_five_${medicine.id}"),
                 onClick = { onQuickAdjust(medicine.id, -5, "Pengeluaran Cepat Gudang (-5)") }
             )
@@ -1182,6 +1425,7 @@ private fun InventoryMedicineCard(
                 enabled = medicine.stock > 0,
                 containerColor = ApotekStatusColors.DangerBg,
                 contentColor = ApotekStatusColors.Danger,
+                borderColor = ApotekStatusColors.Danger.copy(alpha = 0.24f),
                 disabledContainerColor = disabledBg,
                 disabledContentColor = disabledFg,
                 bold = false,
@@ -1194,11 +1438,12 @@ private fun InventoryMedicineCard(
             QuickStockActionButton(
                 label = "+ Masuk",
                 enabled = true,
-                containerColor = colorScheme.secondaryContainer,
-                contentColor = colorScheme.onSecondaryContainer,
+                containerColor = colorScheme.primaryContainer,
+                contentColor = colorScheme.onPrimaryContainer,
+                borderColor = colorScheme.primary.copy(alpha = 0.28f),
                 disabledContainerColor = disabledBg,
                 disabledContentColor = disabledFg,
-                bold = false,
+                bold = true,
                 modifier = Modifier
                     .weight(1f)
                     .defaultMinSize(minHeight = 48.dp)
@@ -1215,6 +1460,7 @@ private fun QuickStockActionButton(
     enabled: Boolean,
     containerColor: Color,
     contentColor: Color,
+    borderColor: Color,
     disabledContainerColor: Color,
     disabledContentColor: Color,
     bold: Boolean,
@@ -1225,6 +1471,11 @@ private fun QuickStockActionButton(
         modifier = modifier
             .clip(InventoryActionShape)
             .background(if (enabled) containerColor else disabledContainerColor)
+            .border(
+                width = 0.65.dp,
+                color = if (enabled) borderColor else Color.Transparent,
+                shape = InventoryActionShape
+            )
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 8.dp),
         contentAlignment = Alignment.Center
@@ -1234,7 +1485,8 @@ private fun QuickStockActionButton(
             style = MaterialTheme.typography.labelLarge,
             fontWeight = if (bold) FontWeight.Bold else FontWeight.SemiBold,
             color = if (enabled) contentColor else disabledContentColor,
-            maxLines = 1
+            maxLines = 1,
+            softWrap = false
         )
     }
 }

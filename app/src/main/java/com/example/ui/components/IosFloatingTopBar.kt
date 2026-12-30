@@ -3,6 +3,7 @@ package com.example.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,15 +15,22 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -37,9 +45,9 @@ import com.example.R
 import com.example.ui.theme.ApotekStatusColors
 
 /**
- * Floating iOS-style glass capsule top bar matching [IosFloatingTabBar] with
- * zero shadow/elevation. Splits branding/status on the left bubble and quick
- * action icons on the right bubble so both stay airy and touch-accessible.
+ * Floating glass capsule top bar matching [IosFloatingTabBar] with zero shadow.
+ * On compact screens (< 420dp), secondary actions (Theme & Share/Sync) tuck cleanly
+ * into the right overflow menu so the warehouse title never truncates abruptly.
  */
 @Composable
 fun IosFloatingTopBar(
@@ -57,19 +65,20 @@ fun IosFloatingTopBar(
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    var showOverflowMenu by remember { mutableStateOf(false) }
 
     val bubbleGradient = if (isDarkTheme) {
         Brush.verticalGradient(
             colors = listOf(
                 colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-                colorScheme.surfaceContainer.copy(alpha = 0.92f)
+                colorScheme.surfaceContainerLowest.copy(alpha = 0.94f)
             )
         )
     } else {
         Brush.verticalGradient(
             colors = listOf(
                 colorScheme.surfaceContainerLowest,
-                colorScheme.surfaceContainerLowest.copy(alpha = 0.98f)
+                colorScheme.surfaceContainerLowest.copy(alpha = 0.96f)
             )
         )
     }
@@ -77,20 +86,20 @@ fun IosFloatingTopBar(
     val bubbleBorderBrush = if (isDarkTheme) {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.24f),
-                colorScheme.outlineVariant.copy(alpha = 0.38f)
+                colorScheme.primary.copy(alpha = 0.28f),
+                colorScheme.outlineVariant.copy(alpha = 0.45f)
             )
         )
     } else {
         Brush.verticalGradient(
             colors = listOf(
-                colorScheme.outline.copy(alpha = 0.34f),
-                colorScheme.outline.copy(alpha = 0.44f)
+                colorScheme.primary.copy(alpha = 0.20f),
+                colorScheme.outlineVariant.copy(alpha = 0.65f)
             )
         )
     }
 
-    val bubbleBorderWidth = if (isDarkTheme) 1.dp else 1.2.dp
+    val bubbleBorderWidth = if (isDarkTheme) 0.9.dp else 1.dp
 
     BoxWithConstraints(
         modifier = modifier
@@ -100,14 +109,15 @@ fun IosFloatingTopBar(
             .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag("ios_floating_top_bar")
     ) {
-        val showInlineBadge = !isOnCashier && maxWidth >= 400.dp
+        val isCompactWidth = maxWidth < 420.dp
+        val showInlineBadge = !isOnCashier && maxWidth >= 420.dp
 
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Left capsule: brand title / back button + warehouse status
+            // Left capsule: brand indicator / back button + warehouse status
             Row(
                 modifier = Modifier
                     .weight(1f)
@@ -116,14 +126,14 @@ fun IosFloatingTopBar(
                     .background(bubbleGradient, CircleShape)
                     .border(bubbleBorderWidth, bubbleBorderBrush, CircleShape)
                     .padding(
-                        start = if (isOnCashier) 4.dp else 16.dp,
+                        start = if (isOnCashier) 4.dp else 12.dp,
                         end = 14.dp,
                         top = 6.dp,
                         bottom = 6.dp
                     )
                     .testTag("ios_floating_top_title_bubble"),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 if (isOnCashier) {
                     IconButton(
@@ -136,7 +146,28 @@ fun IosFloatingTopBar(
                             tint = colorScheme.onSurface
                         )
                     }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(colorScheme.primary.copy(alpha = if (isDarkTheme) 0.20f else 0.12f))
+                            .border(
+                                width = 1.dp,
+                                color = colorScheme.primary.copy(alpha = if (isDarkTheme) 0.45f else 0.25f),
+                                shape = CircleShape
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_medication),
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
                 }
+
                 Column(
                     modifier = Modifier.weight(1f),
                     verticalArrangement = Arrangement.Center
@@ -159,8 +190,10 @@ fun IosFloatingTopBar(
                         }
                     }
                     Text(
-                        text = if (!isOnCashier && !showInlineBadge && !subtitle.contains("Gudang", ignoreCase = true)) {
-                            "Gudang • $subtitle"
+                        text = if (!isOnCashier && !showInlineBadge && subtitle.isNotBlank()) {
+                            subtitle
+                        } else if (!isOnCashier && !showInlineBadge) {
+                            "Gudang Aktif"
                         } else {
                             subtitle
                         },
@@ -172,7 +205,7 @@ fun IosFloatingTopBar(
                 }
             }
 
-            // Right capsule: action icons with full 48dp touch targets and zero shadow
+            // Right capsule: crisp icons with full 48dp touch targets
             Row(
                 modifier = Modifier
                     .heightIn(min = 56.dp)
@@ -203,26 +236,30 @@ fun IosFloatingTopBar(
                             Icon(
                                 painter = painterResource(R.drawable.ic_point_of_sale),
                                 contentDescription = "Buka Kasir Offline",
-                                tint = colorScheme.onSurface,
+                                tint = colorScheme.primary,
                                 modifier = Modifier.size(21.dp)
                             )
                         }
                     }
                 }
-                IconButton(
-                    onClick = onToggleTheme,
-                    modifier = Modifier.testTag("topbar_theme_toggle_button")
-                ) {
-                    Icon(
-                        painter = painterResource(
-                            if (isDarkTheme) R.drawable.ic_light_mode else R.drawable.ic_dark_mode
-                        ),
-                        contentDescription = if (isDarkTheme) "Beralih ke tema terang" else "Beralih ke tema gelap",
-                        tint = colorScheme.onSurface,
-                        modifier = Modifier.size(21.dp)
-                    )
+
+                if (isOnCashier || !isCompactWidth) {
+                    IconButton(
+                        onClick = onToggleTheme,
+                        modifier = Modifier.testTag("topbar_theme_toggle_button")
+                    ) {
+                        Icon(
+                            painter = painterResource(
+                                if (isDarkTheme) R.drawable.ic_light_mode else R.drawable.ic_dark_mode
+                            ),
+                            contentDescription = if (isDarkTheme) "Beralih ke tema terang" else "Beralih ke tema gelap",
+                            tint = colorScheme.onSurface,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
-                if (!isOnCashier) {
+
+                if (!isOnCashier && !isCompactWidth) {
                     IconButton(
                         onClick = onOpenShareSync,
                         modifier = Modifier.testTag("topbar_share_sync_button")
@@ -231,9 +268,12 @@ fun IosFloatingTopBar(
                             imageVector = Icons.Rounded.Share,
                             contentDescription = "Bagikan APK & sinkron realtime",
                             tint = colorScheme.onSurface,
-                            modifier = Modifier.size(21.dp)
+                            modifier = Modifier.size(20.dp)
                         )
                     }
+                }
+
+                if (!isOnCashier) {
                     IconButton(
                         onClick = onCheckAlerts,
                         modifier = Modifier.testTag("topbar_alert_button")
@@ -241,7 +281,12 @@ fun IosFloatingTopBar(
                         BadgedBox(
                             badge = {
                                 if (totalAlerts > 0) {
-                                    Badge { Text(totalAlerts.toString()) }
+                                    Badge(
+                                        containerColor = colorScheme.error,
+                                        contentColor = colorScheme.onError
+                                    ) {
+                                        Text(if (totalAlerts > 99) "99+" else totalAlerts.toString())
+                                    }
                                 }
                             }
                         ) {
@@ -249,7 +294,70 @@ fun IosFloatingTopBar(
                                 imageVector = Icons.Rounded.Notifications,
                                 contentDescription = "Cek notifikasi stok & kadaluarsa",
                                 tint = colorScheme.onSurface,
-                                modifier = Modifier.size(21.dp)
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (!isOnCashier && isCompactWidth) {
+                    Box {
+                        IconButton(
+                            onClick = { showOverflowMenu = true },
+                            modifier = Modifier.testTag("topbar_more_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = "Menu lainnya",
+                                tint = colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = if (isDarkTheme) "Mode Terang" else "Mode Gelap",
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        painter = painterResource(
+                                            if (isDarkTheme) R.drawable.ic_light_mode else R.drawable.ic_dark_mode
+                                        ),
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onToggleTheme()
+                                },
+                                modifier = Modifier.testTag("topbar_theme_toggle_button")
+                            )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Bagikan & Sinkron",
+                                        fontWeight = FontWeight.Medium
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Share,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    onOpenShareSync()
+                                },
+                                modifier = Modifier.testTag("topbar_share_sync_button")
                             )
                         }
                     }

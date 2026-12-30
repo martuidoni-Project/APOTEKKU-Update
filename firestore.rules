@@ -72,75 +72,58 @@ service cloud.firestore {
              e.keys().hasAll(['batchNumber', 'expiryDateMillis', 'stock']) &&
              e.keys().hasOnly(['batchNumber', 'expiryDateMillis', 'stock', 'supplierName', 'buyPrice', 'invoiceNumber', 'invoiceDateIso', 'dueDateIso']) &&
              e.batchNumber is string && e.batchNumber.size() > 0 && e.batchNumber.size() <= 60 &&
-             e.expiryDateMillis is int && e.expiryDateMillis > 0 &&
-             e.stock is int && e.stock >= 0 &&
-             (!('supplierName' in e) || (e.supplierName is string && e.supplierName.size() <= 100)) &&
-             (!('buyPrice' in e) || (e.buyPrice is int && e.buyPrice >= 0 && e.buyPrice <= 1000000000)) &&
-             (!('invoiceNumber' in e) || (e.invoiceNumber is string && e.invoiceNumber.size() <= 60)) &&
-             (!('invoiceDateIso' in e) || (e.invoiceDateIso is string && e.invoiceDateIso.size() <= 20)) &&
-             (!('dueDateIso' in e) || (e.dueDateIso is string && e.dueDateIso.size() <= 20));
-    }
-
-    function isValidBatchList(batches) {
-      return batches is list &&
-             batches.size() <= 10 &&
-             (batches.size() < 1 || isValidBatchEntry(batches[0])) &&
-             (batches.size() < 2 || isValidBatchEntry(batches[1]));
-    }
-
-    function isValidMedKeySet(keys) {
-      return keys.hasOnly([
-        'warehouseId', 'memberUids', 'barcode', 'name', 'genericName', 'category', 'unit',
-        'rackLocation', 'buyPrice', 'stock', 'minStock', 'batchNumber', 'supplierName',
-        'manufacturer', 'expiryDateMillis', 'batches', 'sellPrice', 'hasCustomSellPrice',
-        'buyDiscountPercent', 'includeTax11', 'marginPercent', 'unitsPerPack', 'retailUnitName',
-        'retailSellPrice', 'hasCustomRetailPrice', 'pbfDiscountStatus', 'pbfDiscountPercent',
-        'pbfHnaPerUnit', 'pbfDiscountSupplier', 'pbfDiscountUpdatedAtMillis',
-        'pricingUpdatedAtMillis', 'updatedByUid', 'createdAt', 'updatedAt'
-      ]);
-    }
-
-    function isValidMedicinePricing(d) {
-      return (!('sellPrice' in d) || (d.sellPrice is int && d.sellPrice >= 0 && d.sellPrice <= 1000000000)) &&
-             (!('hasCustomSellPrice' in d) || d.hasCustomSellPrice is bool) &&
-             (!('buyDiscountPercent' in d) || (d.buyDiscountPercent is number && d.buyDiscountPercent >= 0 && d.buyDiscountPercent <= 95)) &&
-             (!('includeTax11' in d) || d.includeTax11 is bool) &&
-             (!('marginPercent' in d) || (d.marginPercent is number && d.marginPercent >= 0 && d.marginPercent <= 500)) &&
-             (!('unitsPerPack' in d) || (d.unitsPerPack is int && d.unitsPerPack >= 1 && d.unitsPerPack <= 5000)) &&
-             (!('retailUnitName' in d) || (d.retailUnitName is string && d.retailUnitName.size() <= 24)) &&
-             (!('retailSellPrice' in d) || (d.retailSellPrice is int && d.retailSellPrice >= 0 && d.retailSellPrice <= 1000000000)) &&
-             (!('hasCustomRetailPrice' in d) || d.hasCustomRetailPrice is bool) &&
-             (!('pbfDiscountStatus' in d) || d.pbfDiscountStatus in ['UNRECORDED', 'DISCOUNTED', 'NO_DISCOUNT']) &&
-             (!('pbfDiscountPercent' in d) || (d.pbfDiscountPercent is number && d.pbfDiscountPercent >= 0 && d.pbfDiscountPercent <= 95)) &&
-             (!('pbfHnaPerUnit' in d) || (d.pbfHnaPerUnit is int && d.pbfHnaPerUnit >= 0 && d.pbfHnaPerUnit <= 1000000000)) &&
-             (!('pbfDiscountSupplier' in d) || (d.pbfDiscountSupplier is string && d.pbfDiscountSupplier.size() <= 100)) &&
-             (!('pbfDiscountUpdatedAtMillis' in d) || (d.pbfDiscountUpdatedAtMillis is int && d.pbfDiscountUpdatedAtMillis >= 0)) &&
-             (!('pricingUpdatedAtMillis' in d) || (d.pricingUpdatedAtMillis is int && d.pricingUpdatedAtMillis >= 0));
-    }
-
-    function isValidMedicineCore(d) {
-      return d.barcode is string && d.barcode.size() > 0 && d.barcode.size() <= 64 &&
-             d.name is string && d.name.size() > 0 && d.name.size() <= 120 &&
-             d.genericName is string && d.genericName.size() <= 120 &&
-             d.category is string && d.category.size() > 0 && d.category.size() <= 60 &&
-             d.unit is string && d.unit.size() > 0 && d.unit.size() <= 30 &&
-             d.rackLocation is string && d.rackLocation.size() > 0 && d.rackLocation.size() <= 60 &&
-             d.buyPrice is int && d.buyPrice >= 0 && d.buyPrice <= 1000000000 &&
-             d.stock is int && d.stock >= 0 && d.stock <= 10000000 &&
-             d.minStock is int && d.minStock >= 0 && d.minStock <= 1000000 &&
-             d.batchNumber is string && d.batchNumber.size() <= 60 &&
-             d.supplierName is string && d.supplierName.size() <= 100 &&
-             (!('manufacturer' in d) || (d.manufacturer is string && d.manufacturer.size() <= 100)) &&
-             d.expiryDateMillis is int && d.expiryDateMillis > 0 &&
-             (!('batches' in d) || isValidBatchList(d.batches));
+             e.expiryDateMillis > 0 &&
+             e.stock >= 0 &&
+             e.get('supplierName', '').size() <= 100 &&
+             e.get('buyPrice', 0) >= 0 &&
+             e.get('invoiceNumber', '').size() <= 60 &&
+             e.get('invoiceDateIso', '').size() <= 20 &&
+             e.get('dueDateIso', '').size() <= 20;
     }
 
     function isValidMedicineFields(d) {
-      return isValidMemberList(d.memberUids) &&
-             isValidTimestamp(d.updatedAt) &&
-             isValidMedKeySet(d.keys()) &&
-             isValidMedicineCore(d) &&
-             isValidMedicinePricing(d);
+      return d.memberUids is list && d.memberUids.size() >= 1 && d.memberUids.size() <= 20 &&
+             d.updatedAt is timestamp && d.updatedAt <= request.time &&
+             d.keys().hasOnly([
+               'warehouseId', 'memberUids', 'barcode', 'name', 'genericName', 'category', 'unit',
+               'rackLocation', 'buyPrice', 'stock', 'minStock', 'batchNumber', 'supplierName',
+               'manufacturer', 'expiryDateMillis', 'batches', 'sellPrice', 'hasCustomSellPrice',
+               'buyDiscountPercent', 'includeTax11', 'marginPercent', 'unitsPerPack', 'retailUnitName',
+               'retailSellPrice', 'hasCustomRetailPrice', 'pbfDiscountStatus', 'pbfDiscountPercent',
+               'pbfHnaPerUnit', 'pbfDiscountSupplier', 'pbfDiscountUpdatedAtMillis',
+               'pricingUpdatedAtMillis', 'updatedByUid', 'createdAt', 'updatedAt'
+             ]) &&
+             d.barcode.size() > 0 && d.barcode.size() <= 64 &&
+             d.name.size() > 0 && d.name.size() <= 120 &&
+             d.genericName.size() <= 120 &&
+             d.category.size() > 0 && d.category.size() <= 60 &&
+             d.unit.size() > 0 && d.unit.size() <= 30 &&
+             d.rackLocation.size() > 0 && d.rackLocation.size() <= 60 &&
+             d.buyPrice is int && d.buyPrice >= 0 && d.buyPrice <= 1000000000 &&
+             d.stock is int && d.stock >= 0 && d.stock <= 10000000 &&
+             d.minStock is int && d.minStock >= 0 && d.minStock <= 1000000 &&
+             d.batchNumber.size() <= 60 &&
+             d.supplierName.size() <= 100 &&
+             d.get('manufacturer', '').size() <= 100 &&
+             d.expiryDateMillis is int && d.expiryDateMillis > 0 &&
+             (!('batches' in d) || (d.batches is list && d.batches.size() <= 10 &&
+               (d.batches.size() < 1 || isValidBatchEntry(d.batches[0])) &&
+               (d.batches.size() < 2 || isValidBatchEntry(d.batches[1])))) &&
+             d.get('sellPrice', 0) >= 0 && d.get('sellPrice', 0) <= 1000000000 &&
+             d.get('hasCustomSellPrice', false) is bool &&
+             d.get('buyDiscountPercent', 0) >= 0 && d.get('buyDiscountPercent', 0) <= 95 &&
+             d.get('includeTax11', false) is bool &&
+             d.get('marginPercent', 0) >= 0 && d.get('marginPercent', 0) <= 500 &&
+             d.get('unitsPerPack', 1) >= 1 && d.get('unitsPerPack', 1) <= 5000 &&
+             d.get('retailUnitName', '').size() <= 24 &&
+             d.get('retailSellPrice', 0) >= 0 && d.get('retailSellPrice', 0) <= 1000000000 &&
+             d.get('hasCustomRetailPrice', false) is bool &&
+             d.get('pbfDiscountStatus', 'UNRECORDED') in ['UNRECORDED', 'DISCOUNTED', 'NO_DISCOUNT'] &&
+             d.get('pbfDiscountPercent', 0) >= 0 && d.get('pbfDiscountPercent', 0) <= 95 &&
+             d.get('pbfHnaPerUnit', 0) >= 0 && d.get('pbfHnaPerUnit', 0) <= 1000000000 &&
+             d.get('pbfDiscountSupplier', '').size() <= 100 &&
+             d.get('pbfDiscountUpdatedAtMillis', 0) >= 0 &&
+             d.get('pricingUpdatedAtMillis', 0) >= 0;
     }
 
     function isValidStockMovement(data) {
@@ -161,44 +144,44 @@ service cloud.firestore {
       return line is map &&
              line.keys().hasAll(['medicineId', 'medicineName', 'quantity', 'unit', 'buyPrice', 'batchNumber', 'manufacturer', 'expiryDateMillis']) &&
              line.keys().hasOnly(['medicineId', 'medicineName', 'quantity', 'unit', 'buyPrice', 'batchNumber', 'manufacturer', 'expiryDateMillis', 'hnaPerUnit', 'discountPercent', 'bonusQuantity', 'lineTotalPrinted', 'priceIncludesPpn']) &&
-             line.medicineId is string && line.medicineId.size() <= 128 &&
-             line.medicineName is string && line.medicineName.size() >= 1 && line.medicineName.size() <= 120 &&
+             line.medicineId.size() <= 128 &&
+             line.medicineName.size() >= 1 && line.medicineName.size() <= 120 &&
              line.quantity is int && line.quantity >= 1 && line.quantity <= 10000000 &&
-             line.unit is string && line.unit.size() >= 1 && line.unit.size() <= 30 &&
+             line.unit.size() >= 1 && line.unit.size() <= 30 &&
              line.buyPrice is int && line.buyPrice >= 0 && line.buyPrice <= 1000000000 &&
-             line.batchNumber is string && line.batchNumber.size() <= 60 &&
-             line.manufacturer is string && line.manufacturer.size() <= 100 &&
+             line.batchNumber.size() <= 60 &&
+             line.manufacturer.size() <= 100 &&
              line.expiryDateMillis is int && line.expiryDateMillis >= 0 &&
-             (!('hnaPerUnit' in line) || (line.hnaPerUnit is int && line.hnaPerUnit >= 0 && line.hnaPerUnit <= 1000000000)) &&
-             (!('discountPercent' in line) || (line.discountPercent is number && line.discountPercent >= 0 && line.discountPercent <= 95)) &&
-             (!('bonusQuantity' in line) || (line.bonusQuantity is int && line.bonusQuantity >= 0 && line.bonusQuantity <= 10000000)) &&
-             (!('lineTotalPrinted' in line) || (line.lineTotalPrinted is int && line.lineTotalPrinted >= 0 && line.lineTotalPrinted <= 1000000000000)) &&
-             (!('priceIncludesPpn' in line) || line.priceIncludesPpn is bool);
+             line.get('hnaPerUnit', 0) >= 0 &&
+             line.get('discountPercent', 0) >= 0 && line.get('discountPercent', 0) <= 95 &&
+             line.get('bonusQuantity', 0) >= 0 &&
+             line.get('lineTotalPrinted', 0) >= 0 &&
+             line.get('priceIncludesPpn', false) is bool;
     }
 
     function isValidInvoiceArchive(data) {
       return isValidId(data.warehouseId) &&
-             isValidMemberList(data.memberUids) &&
-             data.invoiceNumber is string && data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 60 &&
-             data.supplierName is string && data.supplierName.size() >= 1 && data.supplierName.size() <= 100 &&
+             data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
+             data.invoiceNumber.size() >= 1 && data.invoiceNumber.size() <= 60 &&
+             data.supplierName.size() >= 1 && data.supplierName.size() <= 100 &&
              data.totalItems is int && data.totalItems >= 1 && data.totalItems <= 40 &&
              data.totalUnits is int && data.totalUnits >= 1 && data.totalUnits <= 10000000 &&
              data.totalAmount is int && data.totalAmount >= 0 && data.totalAmount <= 1000000000000 &&
              data.items is list && data.items.size() >= 1 && data.items.size() <= 40 &&
              isValidInvoiceLine(data.items[0]) &&
              (data.items.size() <= 1 || isValidInvoiceLine(data.items[1])) &&
-             (!('invoiceDateIso' in data) || (data.invoiceDateIso is string && data.invoiceDateIso.size() <= 20)) &&
-             (!('dueDateIso' in data) || (data.dueDateIso is string && data.dueDateIso.size() <= 20)) &&
-             (!('statedTaxAmount' in data) || (data.statedTaxAmount is int && data.statedTaxAmount >= 0 && data.statedTaxAmount <= 1000000000000)) &&
-             (!('statedGrandTotal' in data) || (data.statedGrandTotal is int && data.statedGrandTotal >= 0 && data.statedGrandTotal <= 1000000000000)) &&
-             (!('ppnIncludedInLinePrices' in data) || data.ppnIncludedInLinePrices is bool) &&
-             (!('pageCount' in data) || (data.pageCount is int && data.pageCount >= 1 && data.pageCount <= 10)) &&
-             (!('isPaid' in data) || data.isPaid is bool) &&
-             (!('paidAtMillis' in data) || (data.paidAtMillis is int && data.paidAtMillis >= 0)) &&
+             data.get('invoiceDateIso', '').size() <= 20 &&
+             data.get('dueDateIso', '').size() <= 20 &&
+             data.get('statedTaxAmount', 0) >= 0 &&
+             data.get('statedGrandTotal', 0) >= 0 &&
+             data.get('ppnIncludedInLinePrices', false) is bool &&
+             data.get('pageCount', 1) >= 1 && data.get('pageCount', 1) <= 10 &&
+             data.get('isPaid', false) is bool &&
+             data.get('paidAtMillis', 0) >= 0 &&
              isValidId(data.actorUid) &&
-             data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
-             isValidTimestamp(data.createdAt) &&
-             isValidTimestamp(data.updatedAt);
+             data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     // --- Collection Rules ---

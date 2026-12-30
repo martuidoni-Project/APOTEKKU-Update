@@ -13,8 +13,11 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,6 +60,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -418,10 +425,39 @@ private fun WarehouseAppShell(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    val baseBg = MaterialTheme.colorScheme.background
+    val ambientGlowPrimary = MaterialTheme.colorScheme.primary.copy(alpha = if (isDarkTheme) 0.14f else 0.08f)
+    val ambientGlowAccent = MaterialTheme.colorScheme.tertiary.copy(alpha = if (isDarkTheme) 0.07f else 0.04f)
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(baseBg)
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(ambientGlowPrimary, Color.Transparent),
+                        center = Offset(size.width * 0.18f, size.height * 0.04f),
+                        radius = size.width * 0.85f
+                    ),
+                    center = Offset(size.width * 0.18f, size.height * 0.04f),
+                    radius = size.width * 0.85f
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(ambientGlowAccent, Color.Transparent),
+                        center = Offset(size.width * 0.90f, size.height * 0.12f),
+                        radius = size.width * 0.65f
+                    ),
+                    center = Offset(size.width * 0.90f, size.height * 0.12f),
+                    radius = size.width * 0.65f
+                )
+            }
+    ) {
         val useNavRail = maxWidth >= 680.dp
 
         Scaffold(
+            containerColor = Color.Transparent,
             contentWindowInsets = WindowInsets.statusBars,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
@@ -600,15 +636,15 @@ private fun WarehouseAppShell(
 
                     Box(modifier = Modifier.weight(1f)) {
                         val transitionSpec = tween<androidx.compose.ui.unit.IntOffset>(
-                            durationMillis = 190,
+                            durationMillis = 220,
                             easing = FastOutSlowInEasing
                         )
                         val fadeInSpec = tween<Float>(
-                            durationMillis = 190,
+                            durationMillis = 220,
                             easing = FastOutSlowInEasing
                         )
                         val fadeOutSpec = tween<Float>(
-                            durationMillis = 140,
+                            durationMillis = 150,
                             easing = FastOutSlowInEasing
                         )
                         NavHost(
@@ -618,35 +654,43 @@ private fun WarehouseAppShell(
                                 val fromIndex = initialState.destination.warehouseTabIndex()
                                 val toIndex = targetState.destination.warehouseTabIndex()
                                 val forward = toIndex >= fromIndex
-                                fadeIn(animationSpec = fadeInSpec) + slideInHorizontally(
-                                    animationSpec = transitionSpec,
-                                    initialOffsetX = { fullWidth ->
-                                        if (forward) fullWidth / 16 else -fullWidth / 16
-                                    }
-                                )
+                                fadeIn(animationSpec = fadeInSpec) +
+                                    scaleIn(initialScale = 0.985f, animationSpec = fadeInSpec) +
+                                    slideInHorizontally(
+                                        animationSpec = transitionSpec,
+                                        initialOffsetX = { fullWidth ->
+                                            if (forward) fullWidth / 14 else -fullWidth / 14
+                                        }
+                                    )
                             },
                             exitTransition = {
                                 val fromIndex = initialState.destination.warehouseTabIndex()
                                 val toIndex = targetState.destination.warehouseTabIndex()
                                 val forward = toIndex >= fromIndex
-                                fadeOut(animationSpec = fadeOutSpec) + slideOutHorizontally(
-                                    animationSpec = transitionSpec,
-                                    targetOffsetX = { fullWidth ->
-                                        if (forward) -fullWidth / 24 else fullWidth / 24
-                                    }
-                                )
+                                fadeOut(animationSpec = fadeOutSpec) +
+                                    scaleOut(targetScale = 0.99f, animationSpec = fadeOutSpec) +
+                                    slideOutHorizontally(
+                                        animationSpec = transitionSpec,
+                                        targetOffsetX = { fullWidth ->
+                                            if (forward) -fullWidth / 22 else fullWidth / 22
+                                        }
+                                    )
                             },
                             popEnterTransition = {
-                                fadeIn(animationSpec = fadeInSpec) + slideInHorizontally(
-                                    animationSpec = transitionSpec,
-                                    initialOffsetX = { fullWidth -> -fullWidth / 16 }
-                                )
+                                fadeIn(animationSpec = fadeInSpec) +
+                                    scaleIn(initialScale = 0.985f, animationSpec = fadeInSpec) +
+                                    slideInHorizontally(
+                                        animationSpec = transitionSpec,
+                                        initialOffsetX = { fullWidth -> -fullWidth / 14 }
+                                    )
                             },
                             popExitTransition = {
-                                fadeOut(animationSpec = fadeOutSpec) + slideOutHorizontally(
-                                    animationSpec = transitionSpec,
-                                    targetOffsetX = { fullWidth -> fullWidth / 24 }
-                                )
+                                fadeOut(animationSpec = fadeOutSpec) +
+                                    scaleOut(targetScale = 0.99f, animationSpec = fadeOutSpec) +
+                                    slideOutHorizontally(
+                                        animationSpec = transitionSpec,
+                                        targetOffsetX = { fullWidth -> fullWidth / 22 }
+                                    )
                             }
                         ) {
                             composable<WarehouseRoute.Inventory> {

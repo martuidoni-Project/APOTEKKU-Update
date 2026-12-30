@@ -13,10 +13,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,6 +35,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.ShoppingCart
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,6 +54,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -77,6 +84,7 @@ import com.example.ui.components.ScrollToTopButton
 import com.example.ui.theme.ApotekStatusColors
 import com.example.ui.theme.MonoLabelMedium
 import com.example.ui.theme.MonoLabelSmall
+import com.example.ui.theme.TabularTitleSmall
 import com.example.util.BatchFefoHelper
 import com.example.util.BluetoothPrinterManager
 import com.example.util.EscPosReceiptBuilder
@@ -227,16 +235,72 @@ fun CashierScreen(
         }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .displayCutoutPadding()
+    ) {
         val isTwoPane = maxWidth >= 680.dp
+        val isShortLandscape = maxHeight < 480.dp
+        val catalogWeight = if (maxWidth >= 840.dp) 1.35f else 1.15f
+        val sidePaneWeight = 0.95f
+
+        val categoryChipsRow: @Composable () -> Unit = {
+            val colorScheme = MaterialTheme.colorScheme
+            LazyRow(
+                contentPadding = PaddingValues(
+                    horizontal = if (isShortLandscape) 0.dp else 14.dp,
+                    vertical = if (isShortLandscape) 2.dp else 4.dp
+                ),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(
+                    items = categories,
+                    key = { it },
+                    contentType = { "cashier_category_chip" }
+                ) { cat ->
+                    val label = if (cat == FILTER_IN_CART) {
+                        "Keranjang (${uiState.cartItemCount})"
+                    } else {
+                        cat
+                    }
+                    val isSelected = selectedCategory == cat
+                    FilterChip(
+                        selected = isSelected,
+                        onClick = { selectedCategory = cat },
+                        shape = CircleShape,
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = colorScheme.primaryContainer,
+                            selectedLabelColor = colorScheme.onPrimaryContainer,
+                            containerColor = colorScheme.surfaceContainerLowest
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = isSelected,
+                            borderColor = colorScheme.outlineVariant.copy(alpha = 0.6f),
+                            selectedBorderColor = colorScheme.primary.copy(alpha = 0.5f)
+                        ),
+                        label = {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    )
+                }
+            }
+        }
 
         Column(modifier = Modifier.fillMaxSize()) {
-            // Compact 3-segment switcher: keeps Kasir 100% dedicated to fast product selection
-            // while giving Rekap Shift & Printer Bluetooth their own dedicated space.
+            // Compact 3-segment switcher matching ApotekKu emerald identity
             CashierSegmentedTabs(
                 activeTab = activeSubTab,
                 salesCount = uiState.allSales.size,
                 pendingSyncCount = uiState.shiftSummary.pendingCount,
+                isCompactHeight = isShortLandscape,
                 onSelectTab = { activeSubTab = it }
             )
 
@@ -250,14 +314,17 @@ fun CashierScreen(
                         // Left / Main High-Density Product Picker
                         Box(
                             modifier = Modifier
-                                .weight(if (isTwoPane) 1.3f else 1f)
+                                .weight(if (isTwoPane) catalogWeight else 1f)
                                 .fillMaxHeight()
                         ) {
                             Column(modifier = Modifier.fillMaxSize()) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(horizontal = 16.dp),
+                                        .padding(
+                                            horizontal = 14.dp,
+                                            vertical = if (isShortLandscape) 2.dp else 0.dp
+                                        ),
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -271,62 +338,64 @@ fun CashierScreen(
                                     )
                                     FilledTonalIconButton(
                                         onClick = { showBarcodeScanner = true },
-                                        modifier = Modifier.testTag("cashier_barcode_scan_button")
+                                        shape = RoundedCornerShape(14.dp),
+                                        modifier = Modifier
+                                            .border(
+                                                0.75.dp,
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                                                RoundedCornerShape(14.dp)
+                                            )
+                                            .testTag("cashier_barcode_scan_button")
                                     ) {
                                         Icon(
                                             painter = painterResource(R.drawable.ic_qr_scanner),
                                             contentDescription = "Scan barcode kasir",
-                                            modifier = Modifier.size(22.dp)
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(21.dp)
                                         )
                                     }
                                 }
 
-                                LazyRow(
-                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    items(
-                                        items = categories,
-                                        key = { it },
-                                        contentType = { "cashier_category_chip" }
-                                    ) { cat ->
-                                        val label = if (cat == FILTER_IN_CART) {
-                                            "Keranjang (${uiState.cartItemCount})"
-                                        } else {
-                                            cat
-                                        }
-                                        FilterChip(
-                                            selected = selectedCategory == cat,
-                                            onClick = { selectedCategory = cat },
-                                            label = {
-                                                Text(
-                                                    text = label,
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    maxLines = 1
-                                                )
-                                            }
-                                        )
-                                    }
+                                if (!isShortLandscape) {
+                                    categoryChipsRow()
                                 }
 
                                 if (filteredProducts.isEmpty()) {
+                                    if (isShortLandscape) {
+                                        Box(modifier = Modifier.padding(horizontal = 14.dp)) {
+                                            categoryChipsRow()
+                                        }
+                                    }
                                     Box(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .weight(1f)
-                                            .padding(24.dp),
+                                            .padding(20.dp),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Column(
                                             horizontalAlignment = Alignment.CenterHorizontally,
                                             verticalArrangement = Arrangement.spacedBy(6.dp)
                                         ) {
-                                            Icon(
-                                                painter = painterResource(R.drawable.ic_medication),
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(40.dp)
-                                            )
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(56.dp)
+                                                    .clip(CircleShape)
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f))
+                                                    .border(
+                                                        1.dp,
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
+                                                        CircleShape
+                                                    ),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    painter = painterResource(R.drawable.ic_medication),
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(28.dp)
+                                                )
+                                            }
                                             Text(
                                                 text = if (uiState.products.isEmpty()) {
                                                     "Katalog offline belum tersimpan"
@@ -334,7 +403,7 @@ fun CashierScreen(
                                                     "Obat tidak ditemukan"
                                                 },
                                                 style = MaterialTheme.typography.titleSmall,
-                                                fontWeight = FontWeight.SemiBold
+                                                fontWeight = FontWeight.Bold
                                             )
                                             Text(
                                                 text = if (uiState.products.isEmpty()) {
@@ -354,13 +423,18 @@ fun CashierScreen(
                                             .fillMaxWidth()
                                             .weight(1f),
                                         contentPadding = PaddingValues(
-                                            start = 16.dp,
-                                            end = 16.dp,
+                                            start = 14.dp,
+                                            end = 14.dp,
                                             top = 2.dp,
                                             bottom = if (!isTwoPane && uiState.cart.isNotEmpty()) 96.dp else 20.dp
                                         ),
-                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        verticalArrangement = Arrangement.spacedBy(7.dp)
                                     ) {
+                                        if (isShortLandscape) {
+                                            item(key = "landscape_categories") {
+                                                categoryChipsRow()
+                                            }
+                                        }
                                         items(
                                             items = filteredProducts,
                                             key = { it.medicineId },
@@ -372,6 +446,7 @@ fun CashierScreen(
                                                 product = product,
                                                 packQtyInCart = cartQtyByKey[packKey] ?: 0,
                                                 retailQtyInCart = cartQtyByKey[retailKey] ?: 0,
+                                                isCompactHeight = isShortLandscape,
                                                 onAdd = { isRetail -> onAddProduct(product, isRetail) },
                                                 onIncrement = { isRetail ->
                                                     onIncrementCartItem(CashierCalculations.cartKeyFor(product.medicineId, isRetail))
@@ -391,12 +466,12 @@ fun CashierScreen(
                                 modifier = Modifier
                                     .align(Alignment.BottomEnd)
                                     .padding(
-                                        end = 16.dp,
-                                        bottom = if (!isTwoPane && uiState.cart.isNotEmpty()) 88.dp else 16.dp
+                                        end = 14.dp,
+                                        bottom = if (!isTwoPane && uiState.cart.isNotEmpty()) 88.dp else 14.dp
                                     )
                             )
 
-                            // Floating Cart Bar on Compact Phones
+                            // Floating Cart Bar on Compact Portrait Phones
                             if (!isTwoPane && uiState.cart.isNotEmpty()) {
                                 Surface(
                                     shape = IosPillShape,
@@ -404,13 +479,13 @@ fun CashierScreen(
                                     shadowElevation = 0.dp,
                                     border = BorderStroke(
                                         1.dp,
-                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
                                     ),
                                     onClick = { showCheckoutSheet = true },
                                     modifier = Modifier
                                         .align(Alignment.BottomCenter)
                                         .navigationBarsPadding()
-                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                        .padding(horizontal = 14.dp, vertical = 12.dp)
                                         .fillMaxWidth()
                                         .height(54.dp)
                                         .testTag("cashier_open_cart_bar")
@@ -441,7 +516,7 @@ fun CashierScreen(
                                         }
                                         Text(
                                             text = "Bayar • ${Formatters.formatRupiah(uiState.cartSubtotal)}",
-                                            style = MonoLabelMedium,
+                                            style = TabularTitleSmall,
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onPrimary
                                         )
@@ -450,23 +525,24 @@ fun CashierScreen(
                             }
                         }
 
-                        // Right Persistent POS Pane on Tablets / Foldables
+                        // Right Persistent POS Pane on Landscape Phones / Tablets / Foldables
                         if (isTwoPane) {
                             HorizontalDivider(
                                 modifier = Modifier
                                     .fillMaxHeight()
                                     .width(1.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
                             )
                             Surface(
                                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                                 modifier = Modifier
-                                    .weight(0.95f)
+                                    .weight(sidePaneWeight)
                                     .fillMaxHeight()
                             ) {
                                 CashierCartAndPaymentPanel(
                                     cart = uiState.cart,
                                     isCheckingOut = uiState.isCheckingOut,
+                                    isCompactHeight = isShortLandscape,
                                     onIncrement = onIncrementCartItem,
                                     onDecrement = onDecrementCartItem,
                                     onRemove = onRemoveCartItem,
@@ -475,7 +551,11 @@ fun CashierScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .navigationBarsPadding()
-                                        .padding(14.dp)
+                                        .imePadding()
+                                        .padding(
+                                            horizontal = if (isShortLandscape) 10.dp else 14.dp,
+                                            vertical = if (isShortLandscape) 8.dp else 12.dp
+                                        )
                                 )
                             }
                         }
@@ -483,7 +563,7 @@ fun CashierScreen(
                 }
 
                 1 -> {
-                    // History Sub-Tab (Offline & Synced Sales)
+                    // History Sub-Tab (Offline & Synced Sales) — 2-column grid in landscape/tablet
                     if (uiState.allSales.isEmpty()) {
                         Box(
                             modifier = Modifier
@@ -496,16 +576,24 @@ fun CashierScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Icon(
-                                    painter = painterResource(R.drawable.ic_receipt),
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(40.dp)
-                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        painter = painterResource(R.drawable.ic_receipt),
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(28.dp)
+                                    )
+                                }
                                 Text(
                                     "Belum ada transaksi kasir",
                                     style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     "Semua transaksi offline akan tercatat di sini.",
@@ -514,12 +602,44 @@ fun CashierScreen(
                                 )
                             }
                         }
+                    } else if (isTwoPane) {
+                        val pairedSales = remember(uiState.allSales) { uiState.allSales.chunked(2) }
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            items(
+                                items = pairedSales,
+                                key = { pair -> pair.joinToString("_") { it.id } }
+                            ) { pair ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    pair.forEach { sale ->
+                                        Box(modifier = Modifier.weight(1f)) {
+                                            CashierHistoryRow(
+                                                sale = sale,
+                                                onOpenReceipt = { viewingReceipt = sale },
+                                                onVoidPending = { onVoidPendingSale(sale.id) }
+                                            )
+                                        }
+                                    }
+                                    if (pair.size == 1) {
+                                        Spacer(Modifier.weight(1f))
+                                    }
+                                }
+                            }
+                        }
                     } else {
                         LazyColumn(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             items(
@@ -538,12 +658,13 @@ fun CashierScreen(
                 }
 
                 else -> {
-                    // Dedicated Rekap Shift & Bluetooth Printer Tab
+                    // Dedicated Rekap Shift & Bluetooth Printer Tab (2-column when wide)
                     CashierRecapAndPrinterPane(
                         summary = uiState.shiftSummary,
                         printerConfig = printerConfig,
                         shiftHistory = uiState.shiftHistory,
                         isSyncing = uiState.isSyncingShift,
+                        isWideLayout = isTwoPane,
                         onOpenCloseShift = { showCloseShiftSheet = true },
                         onOpenPrinterSettings = { showPrinterSheet = true },
                         modifier = Modifier
@@ -621,6 +742,7 @@ private fun CashierSegmentedTabs(
     activeTab: Int,
     salesCount: Int,
     pendingSyncCount: Int,
+    isCompactHeight: Boolean,
     onSelectTab: (Int) -> Unit
 ) {
     Surface(
@@ -628,10 +750,13 @@ private fun CashierSegmentedTabs(
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp)
+            .padding(
+                horizontal = 14.dp,
+                vertical = if (isCompactHeight) 4.dp else 7.dp
+            )
             .border(
-                0.6.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f),
+                0.75.dp,
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
                 RoundedCornerShape(14.dp)
             )
     ) {
@@ -692,7 +817,7 @@ private fun CashierTabItem(
         },
         shadowElevation = 0.dp,
         border = if (selected) {
-            BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+            BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f))
         } else {
             null
         },
@@ -704,7 +829,7 @@ private fun CashierTabItem(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 10.dp),
+                .padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -753,6 +878,7 @@ private fun CashierProductRow(
     product: CashierProduct,
     packQtyInCart: Int,
     retailQtyInCart: Int,
+    isCompactHeight: Boolean = false,
     onAdd: (Boolean) -> Unit,
     onIncrement: (Boolean) -> Unit,
     onDecrement: (Boolean) -> Unit
@@ -782,16 +908,26 @@ private fun CashierProductRow(
             "${product.availableStock} ${product.unit}"
     }
 
+    val cardShape = RoundedCornerShape(16.dp)
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = cardShape,
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         modifier = Modifier
             .fillMaxWidth()
+            .clip(cardShape)
+            .drawBehind {
+                drawRoundRect(
+                    color = (if (hasAnyInCart) stockColor else stockColor.copy(alpha = 0.72f)),
+                    topLeft = Offset(0f, 10.dp.toPx()),
+                    size = Size(3.dp.toPx(), (size.height - 20.dp.toPx()).coerceAtLeast(0f)),
+                    cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+                )
+            }
             .border(
-                width = if (hasAnyInCart) 1.25.dp else 0.6.dp,
-                color = if (hasAnyInCart) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
-                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                shape = RoundedCornerShape(12.dp)
+                width = if (hasAnyInCart) 1.2.dp else 0.7.dp,
+                color = if (hasAnyInCart) MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                shape = cardShape
             )
             .then(
                 if (!product.hasRetailOption) {
@@ -805,8 +941,13 @@ private fun CashierProductRow(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(
+                    start = 14.dp,
+                    end = 10.dp,
+                    top = if (isCompactHeight) 6.dp else 8.dp,
+                    bottom = if (isCompactHeight) 6.dp else 8.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 4.dp else 6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),

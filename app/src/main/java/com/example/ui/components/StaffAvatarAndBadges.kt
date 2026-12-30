@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -22,9 +23,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.vectorResource
@@ -34,17 +37,23 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.ui.CategoryStockStat
 import com.example.ui.theme.ApotekStatusColors
+import com.example.ui.theme.MonoLabelSmall
+import com.example.ui.theme.TabularTitleLarge
 import com.example.util.ExpiryStatus
 
 private val PillShape = RoundedCornerShape(999.dp)
-private val CardShape = RoundedCornerShape(18.dp)
+private val MetricCardShape = RoundedCornerShape(20.dp)
 
 @Composable
 fun WarehouseBadge(modifier: Modifier = Modifier) {
     Surface(
-        modifier = modifier,
+        modifier = modifier.border(
+            width = 0.75.dp,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.30f),
+            shape = PillShape
+        ),
         color = MaterialTheme.colorScheme.primaryContainer,
-        shape = RoundedCornerShape(999.dp)
+        shape = PillShape
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
@@ -91,16 +100,28 @@ fun ExpiryStatusPill(status: ExpiryStatus, daysRemaining: Long, modifier: Modifi
             "Aman"
         )
     }
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.SemiBold,
-        color = fg,
-        maxLines = 1,
+    Row(
         modifier = modifier
             .background(bg, PillShape)
-            .padding(horizontal = 8.dp, vertical = 3.dp)
-    )
+            .border(0.6.dp, fg.copy(alpha = 0.24f), PillShape)
+            .padding(horizontal = 8.dp, vertical = 3.5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(5.5.dp)
+                .clip(CircleShape)
+                .background(fg)
+        )
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = fg,
+            maxLines = 1
+        )
+    }
 }
 
 @Composable
@@ -110,16 +131,28 @@ fun StockStatusPill(stock: Int, minStock: Int, unit: String, modifier: Modifier 
         stock <= minStock -> Triple(ApotekStatusColors.WarningBg, ApotekStatusColors.Warning, "Menipis: $stock $unit")
         else -> Triple(ApotekStatusColors.SafeBg, ApotekStatusColors.Safe, "$stock $unit")
     }
-    Text(
-        text = label,
-        style = MaterialTheme.typography.labelSmall,
-        fontWeight = FontWeight.SemiBold,
-        color = fg,
-        maxLines = 1,
+    Row(
         modifier = modifier
             .background(bg, PillShape)
-            .padding(horizontal = 8.dp, vertical = 3.dp)
-    )
+            .border(0.6.dp, fg.copy(alpha = 0.24f), PillShape)
+            .padding(horizontal = 8.dp, vertical = 3.5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(5.5.dp)
+                .clip(CircleShape)
+                .background(fg)
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = fg,
+            maxLines = 1
+        )
+    }
 }
 
 @Composable
@@ -131,58 +164,91 @@ fun MetricHighlightCard(
     accentColor: Color,
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
+    val surfaceGradient = Brush.linearGradient(
+        colors = listOf(
+            accentColor.copy(alpha = 0.11f),
+            colorScheme.surfaceContainerLowest
+        ),
+        start = Offset(0f, 0f),
+        end = Offset(420f, 260f)
+    )
+
     Column(
         modifier = modifier
-            .background(MaterialTheme.colorScheme.surfaceContainerLowest, CardShape)
+            .clip(MetricCardShape)
+            .background(colorScheme.surfaceContainerLowest)
+            .background(surfaceGradient)
+            .drawBehind {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(
+                            accentColor.copy(alpha = 0.18f),
+                            Color.Transparent
+                        ),
+                        center = Offset(size.width * 0.92f, size.height * 0.10f),
+                        radius = size.width * 0.65f
+                    ),
+                    center = Offset(size.width * 0.92f, size.height * 0.10f),
+                    radius = size.width * 0.65f
+                )
+            }
             .border(
-                0.75.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                CardShape
+                width = 0.9.dp,
+                brush = Brush.linearGradient(
+                    colors = listOf(
+                        accentColor.copy(alpha = 0.36f),
+                        colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
+                ),
+                shape = MetricCardShape
             )
-            .padding(12.dp),
+            .padding(horizontal = 13.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(7.dp)
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(7.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(accentColor.copy(alpha = 0.16f))
+                    .border(0.75.dp, accentColor.copy(alpha = 0.28f), RoundedCornerShape(8.dp)),
+                contentAlignment = Alignment.Center
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(accentColor.copy(alpha = 0.14f)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = accentColor,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = accentColor,
+                    modifier = Modifier.size(15.dp)
                 )
             }
             Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface,
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Medium,
+                color = colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        }
+        Text(
+            text = value,
+            style = TabularTitleLarge,
+            fontWeight = FontWeight.Bold,
+            color = colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -221,19 +287,24 @@ fun CategoryStockChart(
             stats.forEachIndexed { idx, stat ->
                 val ratio = (stat.totalUnits.toFloat() / maxUnits.toFloat()).coerceIn(0f, 1f)
                 val barColor = if (idx % 2 == 0) primaryColor else secondaryColor
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
                             text = "${stat.category} (${stat.skuCount} item)",
                             style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.weight(1f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             text = "${stat.totalUnits} unit",
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MonoLabelSmall,
                             fontWeight = FontWeight.Bold,
                             color = barColor
                         )
@@ -241,7 +312,7 @@ fun CategoryStockChart(
                     Canvas(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(8.dp)
+                            .height(7.dp)
                     ) {
                         drawRoundRect(
                             color = barColor.copy(alpha = 0.14f),
@@ -258,7 +329,6 @@ fun CategoryStockChart(
                     }
                 }
             }
-            Spacer(Modifier.width(2.dp))
         }
     }
 }

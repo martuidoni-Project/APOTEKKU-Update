@@ -17,8 +17,8 @@ android {
     applicationId = "com.aistudio.apotekku.rtxmvw"
     minSdk = 24
     targetSdk = 36
-    versionCode = 6
-    versionName = "1.6"
+    versionCode = 7
+    versionName = "2.0"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

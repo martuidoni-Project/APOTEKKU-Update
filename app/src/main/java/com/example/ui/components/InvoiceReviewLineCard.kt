@@ -34,6 +34,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -86,6 +87,15 @@ internal fun InvoiceReviewLineCard(
     var showRetailUnitMenu by remember { mutableStateOf(false) }
     var retailUnitEditedManually by remember(line.localId) { mutableStateOf(false) }
     var categoryEditedManually by remember(line.localId) { mutableStateOf(false) }
+    var retailCountInput by remember(line.localId) {
+        mutableStateOf(if (line.retailUnitsPerPack > 1) line.retailUnitsPerPack.toString() else "")
+    }
+    LaunchedEffect(line.retailUnitsPerPack) {
+        val parsedCurrent = retailCountInput.toIntOrNull()?.coerceIn(1, 5000) ?: 1
+        if (parsedCurrent != line.retailUnitsPerPack) {
+            retailCountInput = if (line.retailUnitsPerPack > 1) line.retailUnitsPerPack.toString() else ""
+        }
+    }
     var expiryInput by remember(line.localId) {
         mutableStateOf(InvoiceAnalyzer.formatIsoToDisplayInput(line.expiryDateIso))
     }
@@ -539,12 +549,18 @@ internal fun InvoiceReviewLineCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedTextField(
-                            value = if (effectiveRetailCount > 1) effectiveRetailCount.toString() else "",
+                            value = retailCountInput,
                             onValueChange = { raw ->
-                                val parsed = raw.filter { it.isDigit() }.take(4).toIntOrNull() ?: 1
+                                val digits = raw.filter { it.isDigit() }.take(4)
+                                val parsed = digits.toIntOrNull()?.coerceIn(1, 5000) ?: 1
+                                retailCountInput = if ((digits.toIntOrNull() ?: 0) > 5000) {
+                                    "5000"
+                                } else {
+                                    digits
+                                }
                                 onUpdateLine(
                                     line.copy(
-                                        retailUnitsPerPack = parsed.coerceIn(1, 5000)
+                                        retailUnitsPerPack = parsed
                                     )
                                 )
                             },

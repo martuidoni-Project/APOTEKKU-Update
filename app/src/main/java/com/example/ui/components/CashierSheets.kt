@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
@@ -547,6 +548,7 @@ fun CashierCheckoutSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetMaxWidth = 560.dp,
         shape = IosSheetShape,
         containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Color.Black.copy(alpha = 0.36f),
@@ -555,6 +557,7 @@ fun CashierCheckoutSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .displayCutoutPadding()
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 18.dp)
@@ -588,6 +591,7 @@ fun CashierCheckoutSheet(
 fun CashierCartAndPaymentPanel(
     cart: List<CashierCartItem>,
     isCheckingOut: Boolean,
+    isCompactHeight: Boolean = false,
     onIncrement: (String) -> Unit,
     onDecrement: (String) -> Unit,
     onRemove: (String) -> Unit,
@@ -615,7 +619,7 @@ fun CashierCartAndPaymentPanel(
 
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(if (isCompactHeight) 6.dp else 10.dp)
     ) {
         if (cart.isEmpty()) {
             Box(
@@ -862,75 +866,165 @@ fun CashierCartAndPaymentPanel(
                 )
             }
 
-            // Summary footer
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Total Tagihan", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
-                        Text(
-                            Formatters.formatRupiah(total),
-                            style = MonoLabelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+            // Adaptive summary footer: compact single-row bar on short landscape screens
+            if (isCompactHeight) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            0.75.dp,
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                            RoundedCornerShape(14.dp)
                         )
-                    }
-                    if (paymentMethod.isCash && paidText.isNotBlank()) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
                             Text(
-                                text = if (effectivePaid >= total) "Kembalian" else "Kurang",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (effectivePaid >= total) ApotekStatusColors.Safe else ApotekStatusColors.Danger
-                            )
-                            Text(
-                                text = Formatters.formatRupiah(
-                                    if (effectivePaid >= total) change else (total - effectivePaid)
-                                ),
+                                text = Formatters.formatRupiah(total),
                                 style = MonoLabelMedium,
                                 fontWeight = FontWeight.Bold,
-                                color = if (effectivePaid >= total) ApotekStatusColors.Safe else ApotekStatusColors.Danger
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
+                            Text(
+                                text = if (paymentMethod.isCash && paidText.isNotBlank()) {
+                                    if (effectivePaid >= total) {
+                                        "Kembali ${Formatters.formatRupiah(change)}"
+                                    } else {
+                                        "Kurang ${Formatters.formatRupiah(total - effectivePaid)}"
+                                    }
+                                } else {
+                                    "Total Tagihan"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = when {
+                                    paymentMethod.isCash && paidText.isNotBlank() && effectivePaid >= total -> ApotekStatusColors.Safe
+                                    paymentMethod.isCash && paidText.isNotBlank() -> ApotekStatusColors.Danger
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Button(
+                            enabled = canSubmit,
+                            shape = IosPillShape,
+                            onClick = {
+                                val paidValue = if (paymentMethod.isCash) effectivePaid else total
+                                onConfirmSale(paymentMethod, discount, paidValue, noteText)
+                                discountText = ""
+                                paidText = ""
+                                noteText = ""
+                            },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("cashier_confirm_sale_button")
+                        ) {
+                            if (isCheckingOut) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                            } else {
+                                Text(
+                                    text = if (paymentMethod.isCash && paidText.isBlank()) "Isi Tunai" else "Bayar",
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
                         }
                     }
                 }
-            }
+            } else {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            0.75.dp,
+                            MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                            RoundedCornerShape(14.dp)
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text("Total Tagihan", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold)
+                            Text(
+                                Formatters.formatRupiah(total),
+                                style = MonoLabelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (paymentMethod.isCash && paidText.isNotBlank()) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(
+                                    text = if (effectivePaid >= total) "Kembalian" else "Kurang",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (effectivePaid >= total) ApotekStatusColors.Safe else ApotekStatusColors.Danger
+                                )
+                                Text(
+                                    text = Formatters.formatRupiah(
+                                        if (effectivePaid >= total) change else (total - effectivePaid)
+                                    ),
+                                    style = MonoLabelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (effectivePaid >= total) ApotekStatusColors.Safe else ApotekStatusColors.Danger
+                                )
+                            }
+                        }
+                    }
+                }
 
-            Button(
-                enabled = canSubmit,
-                shape = IosPillShape,
-                onClick = {
-                    val paidValue = if (paymentMethod.isCash) effectivePaid else total
-                    onConfirmSale(paymentMethod, discount, paidValue, noteText)
-                    discountText = ""
-                    paidText = ""
-                    noteText = ""
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("cashier_confirm_sale_button")
-            ) {
-                if (isCheckingOut) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(20.dp),
-                        strokeWidth = 2.dp,
-                        color = MaterialTheme.colorScheme.onPrimary
-                    )
-                } else {
-                    Text(
-                        text = if (paymentMethod.isCash && paidText.isBlank()) {
-                            "Masukkan Uang Diterima"
-                        } else {
-                            "Selesaikan • ${Formatters.formatRupiah(total)}"
-                        },
-                        fontWeight = FontWeight.Bold
-                    )
+                Button(
+                    enabled = canSubmit,
+                    shape = IosPillShape,
+                    onClick = {
+                        val paidValue = if (paymentMethod.isCash) effectivePaid else total
+                        onConfirmSale(paymentMethod, discount, paidValue, noteText)
+                        discountText = ""
+                        paidText = ""
+                        noteText = ""
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("cashier_confirm_sale_button")
+                ) {
+                    if (isCheckingOut) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    } else {
+                        Text(
+                            text = if (paymentMethod.isCash && paidText.isBlank()) {
+                                "Masukkan Uang Diterima"
+                            } else {
+                                "Selesaikan • ${Formatters.formatRupiah(total)}"
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }

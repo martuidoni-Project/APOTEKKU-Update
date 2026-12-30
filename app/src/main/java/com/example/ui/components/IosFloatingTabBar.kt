@@ -66,9 +66,9 @@ data class IosFloatingTabItem(
 )
 
 /**
- * Floating iOS-style capsule bottom navigation bar with a spring-animated
- * sliding selection bubble, subtle specular glass rim, and badge counters.
- * Designed without heavy GPU blur passes so scrolling stays smooth on low-RAM devices.
+ * Floating emerald-glass capsule bottom navigation bar with a spring-animated
+ * sliding selection bubble, crisp emerald specular rim, and badge counters.
+ * Designed without heavy GPU blur passes so scrolling stays smooth on all devices.
  */
 @Composable
 fun IosFloatingTabBar(
@@ -88,14 +88,14 @@ fun IosFloatingTabBar(
         Brush.verticalGradient(
             colors = listOf(
                 colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-                colorScheme.surfaceContainer.copy(alpha = 0.92f)
+                colorScheme.surfaceContainerLowest.copy(alpha = 0.95f)
             )
         )
     } else {
         Brush.verticalGradient(
             colors = listOf(
                 colorScheme.surfaceContainerLowest,
-                colorScheme.surfaceContainerLowest.copy(alpha = 0.98f)
+                colorScheme.surfaceContainerLowest.copy(alpha = 0.97f)
             )
         )
     }
@@ -103,15 +103,15 @@ fun IosFloatingTabBar(
     val dockBorderBrush = if (isDarkTheme) {
         Brush.verticalGradient(
             colors = listOf(
-                Color.White.copy(alpha = 0.24f),
-                colorScheme.outlineVariant.copy(alpha = 0.38f)
+                colorScheme.primary.copy(alpha = 0.30f),
+                colorScheme.outlineVariant.copy(alpha = 0.45f)
             )
         )
     } else {
         Brush.verticalGradient(
             colors = listOf(
-                colorScheme.outline.copy(alpha = 0.34f),
-                colorScheme.outline.copy(alpha = 0.44f)
+                colorScheme.primary.copy(alpha = 0.22f),
+                colorScheme.outlineVariant.copy(alpha = 0.65f)
             )
         )
     }
@@ -119,15 +119,15 @@ fun IosFloatingTabBar(
     val bubbleGradient = if (isDarkTheme) {
         Brush.verticalGradient(
             colors = listOf(
-                colorScheme.primary.copy(alpha = 0.32f),
-                colorScheme.primary.copy(alpha = 0.18f)
+                colorScheme.primary.copy(alpha = 0.28f),
+                colorScheme.primary.copy(alpha = 0.14f)
             )
         )
     } else {
         Brush.verticalGradient(
             colors = listOf(
                 colorScheme.primaryContainer,
-                colorScheme.primaryContainer.copy(alpha = 0.88f)
+                colorScheme.primaryContainer.copy(alpha = 0.80f)
             )
         )
     }
@@ -135,20 +135,20 @@ fun IosFloatingTabBar(
     val bubbleBorderBrush = if (isDarkTheme) {
         Brush.verticalGradient(
             colors = listOf(
-                colorScheme.primary.copy(alpha = 0.48f),
-                colorScheme.primary.copy(alpha = 0.16f)
+                colorScheme.primary.copy(alpha = 0.62f),
+                colorScheme.primary.copy(alpha = 0.22f)
             )
         )
     } else {
         Brush.verticalGradient(
             colors = listOf(
-                colorScheme.primary.copy(alpha = 0.40f),
-                colorScheme.primary.copy(alpha = 0.24f)
+                colorScheme.primary.copy(alpha = 0.42f),
+                colorScheme.primary.copy(alpha = 0.20f)
             )
         )
     }
 
-    val dockBorderWidth = if (isDarkTheme) 1.dp else 1.2.dp
+    val dockBorderWidth = if (isDarkTheme) 0.9.dp else 1.dp
 
     Box(
         modifier = modifier
@@ -180,7 +180,7 @@ fun IosFloatingTabBar(
                     label = "ios_floating_bubble_offset"
                 )
 
-                // Sliding active glass bubble behind the selected tab
+                // Sliding active emerald glass bubble
                 Box(
                     modifier = Modifier
                         .offset(x = bubbleOffsetX)
@@ -200,7 +200,7 @@ fun IosFloatingTabBar(
                             label = "ios_tab_color_${tab.id}"
                         )
                         val iconScale by animateFloatAsState(
-                            targetValue = if (isSelected) 1.09f else 1f,
+                            targetValue = if (isSelected) 1.10f else 1f,
                             animationSpec = spring(
                                 dampingRatio = Spring.DampingRatioMediumBouncy,
                                 stiffness = Spring.StiffnessMedium
@@ -222,7 +222,7 @@ fun IosFloatingTabBar(
                                     interactionSource = interactionSource,
                                     indication = ripple(
                                         bounded = true,
-                                        color = colorScheme.primary.copy(alpha = 0.25f)
+                                        color = colorScheme.primary.copy(alpha = 0.22f)
                                     ),
                                     onClick = {
                                         if (!isSelected) {
@@ -265,7 +265,7 @@ fun IosFloatingTabBar(
                                                 .offset(x = 9.dp, y = (-5).dp)
                                                 .sizeIn(minWidth = 16.dp, minHeight = 16.dp)
                                                 .border(
-                                                    width = 1.dp,
+                                                    width = 1.25.dp,
                                                     color = if (isDarkTheme) {
                                                         colorScheme.surfaceContainerHigh
                                                     } else {
@@ -290,12 +290,12 @@ fun IosFloatingTabBar(
                                         }
                                     }
                                 }
-                                Spacer(Modifier.height(2.dp))
+                                Spacer(Modifier.height(2.5.dp))
                                 Text(
                                     text = tab.label,
-                                    fontSize = 9.5.sp,
+                                    fontSize = 9.8.sp,
                                     lineHeight = 11.sp,
-                                    letterSpacing = (-0.25).sp,
+                                    letterSpacing = (-0.15).sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                     color = contentColor,
                                     maxLines = 1,

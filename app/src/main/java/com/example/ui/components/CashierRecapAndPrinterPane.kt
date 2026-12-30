@@ -50,45 +50,40 @@ fun CashierRecapAndPrinterPane(
     printerConfig: ThermalPrinterConfig,
     shiftHistory: List<CashierShiftReport>,
     isSyncing: Boolean,
+    isWideLayout: Boolean = false,
     onOpenCloseShift: () -> Unit,
     onOpenPrinterSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val hasPending = summary.pendingCount > 0
 
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // 1. Shift Recap & Sync Card
-        item(key = "shift_recap_card") {
-            Surface(
-                shape = RecapCardShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+    val shiftRecapCard: @Composable () -> Unit = {
+        Surface(
+            shape = RecapCardShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                    width = if (hasPending) 1.dp else 0.75.dp,
+                    color = if (hasPending) {
+                        ApotekStatusColors.Warning.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.20f)
+                    },
+                    shape = RecapCardShape
+                )
+        ) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(
-                        width = if (hasPending) 1.dp else 0.75.dp,
-                        color = if (hasPending) {
-                            ApotekStatusColors.Warning.copy(alpha = 0.45f)
-                        } else {
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
-                        },
-                        shape = RecapCardShape
-                    )
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
                         Icon(
                             imageVector = if (hasPending) Icons.Rounded.Warning else Icons.Rounded.CheckCircle,
                             contentDescription = null,
@@ -208,29 +203,28 @@ fun CashierRecapAndPrinterPane(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
             }
         }
+    }
 
-        // 2. Bluetooth Thermal Printer Card
-        item(key = "printer_settings_card") {
-            Surface(
-                shape = RecapCardShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+    val printerSettingsCard: @Composable () -> Unit = {
+        Surface(
+            shape = RecapCardShape,
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                    width = 0.75.dp,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.20f),
+                    shape = RecapCardShape
+                )
+        ) {
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(
-                        width = 0.75.dp,
-                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                        shape = RecapCardShape
-                    )
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -327,8 +321,92 @@ fun CashierRecapAndPrinterPane(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+            }
+        }
+    }
+
+    val historyCard: @Composable (CashierShiftReport) -> Unit = { report ->
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceContainerLowest,
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(
+                    0.65.dp,
+                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                    RoundedCornerShape(14.dp)
+                )
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = Formatters.formatDateTime(report.closedAtMillis),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = Formatters.formatRupiah(report.totalRevenue),
+                        style = MonoLabelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Text(
+                    text = "${report.transactionCount} struk • ${report.totalUnitsSold} unit • ${report.cashierName}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (report.syncMessage.isNotBlank()) {
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 2.dp),
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                    )
+                    Text(
+                        text = report.syncMessage,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
+        }
+    }
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        if (isWideLayout) {
+            item(key = "recap_and_printer_row") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Column(modifier = Modifier.weight(1f)) { shiftRecapCard() }
+                    Column(modifier = Modifier.weight(1f)) { printerSettingsCard() }
+                }
+            }
+        } else {
+            item(key = "shift_recap_card") { shiftRecapCard() }
+            item(key = "printer_settings_card") { printerSettingsCard() }
         }
 
         // 3. Recent Closed Shifts
@@ -337,7 +415,7 @@ fun CashierRecapAndPrinterPane(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 4.dp),
+                        .padding(top = 4.dp, start = 2.dp, end = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -354,60 +432,26 @@ fun CashierRecapAndPrinterPane(
                 }
             }
 
-            items(shiftHistory.take(10), key = { it.id }) { report ->
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(
-                            0.6.dp,
-                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
-                            RoundedCornerShape(14.dp)
-                        )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+            if (isWideLayout) {
+                items(
+                    items = shiftHistory.take(10).chunked(2),
+                    key = { pair -> pair.joinToString("_") { it.id } }
+                ) { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = Formatters.formatDateTime(report.closedAtMillis),
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                            Text(
-                                text = Formatters.formatRupiah(report.totalRevenue),
-                                style = MonoLabelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                        pair.forEach { report ->
+                            Column(modifier = Modifier.weight(1f)) { historyCard(report) }
                         }
-                        Text(
-                            text = "${report.transactionCount} struk • ${report.totalUnitsSold} unit • ${report.cashierName}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        if (report.syncMessage.isNotBlank()) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(vertical = 2.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                            )
-                            Text(
-                                text = report.syncMessage,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                        if (pair.size == 1) {
+                            Spacer(Modifier.weight(1f))
                         }
                     }
+                }
+            } else {
+                items(shiftHistory.take(10), key = { it.id }) { report ->
+                    historyCard(report)
                 }
             }
         }

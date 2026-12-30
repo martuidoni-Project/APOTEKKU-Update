@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -140,6 +141,7 @@ fun CashierReceiptSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        sheetMaxWidth = 560.dp,
         shape = IosSheetShape,
         containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Color.Black.copy(alpha = 0.36f),
@@ -148,7 +150,9 @@ fun CashierReceiptSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .displayCutoutPadding()
                 .navigationBarsPadding()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 20.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -419,6 +423,7 @@ fun CashierCloseShiftSheet(
     ModalBottomSheet(
         onDismissRequest = { if (!isSyncing) onDismiss() },
         sheetState = sheetState,
+        sheetMaxWidth = 560.dp,
         shape = IosSheetShape,
         containerColor = MaterialTheme.colorScheme.surface,
         scrimColor = Color.Black.copy(alpha = 0.36f),
@@ -427,6 +432,7 @@ fun CashierCloseShiftSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .displayCutoutPadding()
                 .navigationBarsPadding()
                 .padding(horizontal = 18.dp)
                 .padding(bottom = 20.dp),

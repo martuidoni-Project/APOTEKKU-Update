@@ -135,6 +135,7 @@ internal fun ColumnScope.InvoiceReviewContent(
     var showInvoiceDatePicker by remember { mutableStateOf(false) }
     var showDueDatePicker by remember { mutableStateOf(false) }
     var showRetakeConfirm by remember { mutableStateOf(false) }
+    var pendingConfirmation by remember(scanState) { mutableStateOf<PendingInvoiceIntakeConfirmation?>(null) }
     var priceBasis by remember(scanState) { mutableStateOf(InvoicePriceBasis.NETTO) }
     val includePpnInPrices = priceBasis.addPpnToStoredPrice
     var buyPriceStrategy by remember(scanState) { mutableStateOf(InvoiceBuyPriceStrategy.HIGHEST) }
@@ -647,7 +648,19 @@ internal fun ColumnScope.InvoiceReviewContent(
                         priceBasis == InvoicePriceBasis.ADD_PPN_11,
                     pageCount = scanState.pageCount
                 )
-                onConfirmIntake(invoiceNumber, supplierName, resolvedLines, metadata)
+                pendingConfirmation = PendingInvoiceIntakeConfirmation(
+                    invoiceNumber = invoiceNumber,
+                    supplierName = supplierName,
+                    resolvedLines = resolvedLines,
+                    metadata = metadata,
+                    priceBasisLabel = if (allLinesAlreadyIncludePpn) {
+                        "Sudah Termasuk PPN"
+                    } else {
+                        priceBasis.label
+                    },
+                    hasMathDiscrepancy = scanState.crossCheckReport?.hasSignificantDiscrepancy == true,
+                    mathDiscrepancySummary = scanState.crossCheckReport?.summaryLabel
+                )
             },
             enabled = canConfirm,
             modifier = Modifier
@@ -705,6 +718,23 @@ internal fun ColumnScope.InvoiceReviewContent(
                 onRetake()
             },
             onDismiss = { showRetakeConfirm = false }
+        )
+    }
+
+    pendingConfirmation?.let { payload ->
+        InvoiceConfirmTwoStepDialog(
+            payload = payload,
+            catalogById = catalogById,
+            onConfirmFinal = {
+                pendingConfirmation = null
+                onConfirmIntake(
+                    payload.invoiceNumber,
+                    payload.supplierName,
+                    payload.resolvedLines,
+                    payload.metadata
+                )
+            },
+            onDismiss = { pendingConfirmation = null }
         )
     }
 }
