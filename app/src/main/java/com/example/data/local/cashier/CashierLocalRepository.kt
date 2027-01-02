@@ -168,6 +168,22 @@ class CashierLocalRepository(
     fun observeCatalogCache(warehouseId: String): Flow<List<CashierCatalogCacheEntity>> =
         dao.observeCatalog(warehouseId)
 
+    suspend fun getCatalogProductsSnapshot(warehouseId: String): List<CashierProduct> =
+        withContext(Dispatchers.IO) {
+            if (warehouseId.isBlank()) return@withContext emptyList()
+            catalogMutex.withLock {
+                dao.getCatalogSnapshot(warehouseId).map { it.toCashierProduct() }
+            }
+        }
+
+    suspend fun getCatalogProductById(medicineId: String): CashierProduct? =
+        withContext(Dispatchers.IO) {
+            if (medicineId.isBlank()) return@withContext null
+            catalogMutex.withLock {
+                dao.getCatalogItemById(medicineId)?.toCashierProduct()
+            }
+        }
+
     fun observeSales(warehouseId: String): Flow<List<CashierSaleRecord>> =
         dao.observeSales(warehouseId).map { list -> list.map { it.toDomain() } }
 

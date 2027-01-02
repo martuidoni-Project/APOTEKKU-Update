@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.data.local.cashier.CashierCalculations
 import com.example.data.remote.InvoiceIntakeRequestItem
 import com.example.data.remote.Medicine
 import com.example.data.remote.MedicineBatch
@@ -209,18 +210,40 @@ internal object FirestoreWarehouseInvoiceOps {
                                 nextIncludeTax11 = item.cashierIncludeTax11
                                 nextMarginPercent = 10.0
                                 nextHasCustomSell = false
-                                nextSellPrice = 0L
                                 nextBuyDiscountPct = 0.0
                                 nextPricingUpdatedAt = syncNow
+                            }
+                            val resolvedFinalSellPrice = if (nextHasCustomSell && nextSellPrice > 0L) {
+                                CashierCalculations.roundUpToCashStep(nextSellPrice)
+                            } else {
+                                CashierCalculations.suggestSellPrice(
+                                    buyPrice = newBuyPrice,
+                                    discountPercent = nextBuyDiscountPct,
+                                    includeTax11 = nextIncludeTax11,
+                                    marginPercent = nextMarginPercent
+                                )
+                            }.coerceIn(0L, 1_000_000_000L)
+                            val resolvedFinalRetailPrice = if (nextUnitsPerPack <= 1) {
+                                resolvedFinalSellPrice
+                            } else if (nextHasCustomRetail && nextRetailSellPrice > 0L) {
+                                CashierCalculations.roundUpToCashStep(nextRetailSellPrice)
+                            } else {
+                                CashierCalculations.suggestRetailPrice(resolvedFinalSellPrice, nextUnitsPerPack)
+                            }.coerceIn(0L, 1_000_000_000L)
+
+                            if (shouldSyncCashierTaxMode || item.retailUnitsPerPack > 1 || item.updatePbfDiscountMeta || resolvedFinalSellPrice > 0L) {
+                                nextSellPrice = resolvedFinalSellPrice
+                                nextRetailSellPrice = resolvedFinalRetailPrice
+                                nextPricingUpdatedAt = syncNow
                                 updateFields["includeTax11"] = nextIncludeTax11
-                                updateFields["marginPercent"] = nextMarginPercent
-                                updateFields["hasCustomSellPrice"] = false
-                                updateFields["sellPrice"] = 0L
-                                updateFields["buyDiscountPercent"] = 0.0
+                                updateFields["marginPercent"] = FirestoreWarehouseMappers.safePercent(nextMarginPercent, 500.0)
+                                updateFields["hasCustomSellPrice"] = nextHasCustomSell
+                                updateFields["sellPrice"] = resolvedFinalSellPrice
+                                updateFields["buyDiscountPercent"] = FirestoreWarehouseMappers.safePercent(nextBuyDiscountPct, 95.0)
                                 updateFields["unitsPerPack"] = nextUnitsPerPack.coerceIn(1, 5000)
                                 updateFields["retailUnitName"] = nextRetailUnitName.trim().ifBlank { "Strip" }.take(24)
                                 updateFields["hasCustomRetailPrice"] = nextHasCustomRetail
-                                updateFields["retailSellPrice"] = nextRetailSellPrice.coerceIn(0L, 1_000_000_000L)
+                                updateFields["retailSellPrice"] = resolvedFinalRetailPrice
                                 updateFields["pricingUpdatedAtMillis"] = syncNow
                             }
                             tx.update(medCol.document(matchedMed.id), updateFields)
@@ -364,6 +387,18 @@ internal object FirestoreWarehouseInvoiceOps {
                                 val newSyncNow = System.currentTimeMillis()
                                 val newSafeRetailCount = item.retailUnitsPerPack.coerceIn(1, 5000)
                                 val newSafeRetailUnit = item.retailUnitName.trim().ifBlank { "Strip" }.take(24)
+                                val newIncludeTax11 = if (item.updateCashierTaxMode) item.cashierIncludeTax11 else true
+                                val newComputedSellPrice = CashierCalculations.suggestSellPrice(
+                                    buyPrice = newBuyPrice,
+                                    discountPercent = 0.0,
+                                    includeTax11 = newIncludeTax11,
+                                    marginPercent = CashierCalculations.DEFAULT_MARGIN_PERCENT
+                                ).coerceIn(0L, 1_000_000_000L)
+                                val newComputedRetailPrice = if (newSafeRetailCount > 1) {
+                                    CashierCalculations.suggestRetailPrice(newComputedSellPrice, newSafeRetailCount)
+                                } else {
+                                    newComputedSellPrice
+                                }.coerceIn(0L, 1_000_000_000L)
                                 val newMed = Medicine(
                                     id = newMedRef.id,
                                     warehouseId = warehouseId,
@@ -393,13 +428,15 @@ internal object FirestoreWarehouseInvoiceOps {
                                             dueDateIso = cleanDueDateIso
                                         )
                                     ),
-                                    sellPrice = 0L,
+                                    sellPrice = newComputedSellPrice,
                                     hasCustomSellPrice = false,
                                     buyDiscountPercent = 0.0,
-                                    includeTax11 = if (item.updateCashierTaxMode) item.cashierIncludeTax11 else true,
-                                    marginPercent = 10.0,
+                                    includeTax11 = newIncludeTax11,
+                                    marginPercent = CashierCalculations.DEFAULT_MARGIN_PERCENT,
                                     unitsPerPack = if (newSafeRetailCount > 1) newSafeRetailCount else 1,
                                     retailUnitName = newSafeRetailUnit,
+                                    retailSellPrice = newComputedRetailPrice,
+                                    hasCustomRetailPrice = false,
                                     pbfDiscountStatus = if (item.updatePbfDiscountMeta) {
                                         if (safeItemDisc > 0.0) "DISCOUNTED" else "NO_DISCOUNT"
                                     } else {
@@ -409,7 +446,7 @@ internal object FirestoreWarehouseInvoiceOps {
                                     pbfHnaPerUnit = if (item.updatePbfDiscountMeta) safeItemHna else 0L,
                                     pbfDiscountSupplier = if (item.updatePbfDiscountMeta) cleanSupplier else "",
                                     pbfDiscountUpdatedAtMillis = if (item.updatePbfDiscountMeta) newSyncNow else 0L,
-                                    pricingUpdatedAtMillis = if (item.updateCashierTaxMode) newSyncNow else 0L,
+                                    pricingUpdatedAtMillis = if (item.updateCashierTaxMode || newComputedSellPrice > 0L) newSyncNow else 0L,
                                     updatedByUid = activeUid
                                 )
                                 tx.set(newMedRef, FirestoreWarehouseMappers.buildMedicineCreateMap(warehouseId, safeMembers, newMed, activeUid))

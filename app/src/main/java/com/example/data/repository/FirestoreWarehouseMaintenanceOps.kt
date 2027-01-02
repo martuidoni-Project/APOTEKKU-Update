@@ -1,5 +1,9 @@
 package com.example.data.repository
 
+import android.util.Log
+import com.example.data.local.cashier.CashierCalculations
+import com.example.data.local.cashier.CloudPriceSyncItem
+import com.example.data.local.cashier.CloudPriceSyncResult
 import com.example.data.remote.Medicine
 import com.example.data.remote.MedicineBatch
 import com.example.data.remote.MultiScanOutItem
@@ -10,6 +14,7 @@ import com.example.util.BatchFefoHelper
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.tasks.await
 import java.util.concurrent.TimeUnit
@@ -316,7 +321,10 @@ internal object FirestoreWarehouseMaintenanceOps {
         discountPercent: Double,
         hnaPerUnit: Long? = null,
         supplierName: String? = null,
-        resetManualBuyDiscount: Boolean = false
+        resetManualBuyDiscount: Boolean = false,
+        finalSellPrice: Long? = null,
+        finalRetailSellPrice: Long? = null,
+        finalMarginPercent: Double? = null
     ): Result<Unit> {
         val docPath = "warehouses/$warehouseId/medicines/$medicineId"
         return try {
@@ -332,10 +340,11 @@ internal object FirestoreWarehouseMaintenanceOps {
             } else {
                 0.0
             }
+            val now = System.currentTimeMillis()
             val payload = mutableMapOf<String, Any>(
                 "pbfDiscountStatus" to normalizedStatus,
                 "pbfDiscountPercent" to safeDisc,
-                "pbfDiscountUpdatedAtMillis" to System.currentTimeMillis(),
+                "pbfDiscountUpdatedAtMillis" to now,
                 "updatedByUid" to activeUid,
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -348,6 +357,14 @@ internal object FirestoreWarehouseMaintenanceOps {
             if (resetManualBuyDiscount) {
                 payload["buyDiscountPercent"] = 0.0
             }
+            if (finalSellPrice != null && finalRetailSellPrice != null) {
+                payload["sellPrice"] = finalSellPrice.coerceIn(0L, 1_000_000_000L)
+                payload["retailSellPrice"] = finalRetailSellPrice.coerceIn(0L, 1_000_000_000L)
+                if (finalMarginPercent != null) {
+                    payload["marginPercent"] = FirestoreWarehouseMappers.safePercent(finalMarginPercent, 500.0)
+                }
+                payload["pricingUpdatedAtMillis"] = now
+            }
             db.collection("warehouses").document(warehouseId)
                 .collection("medicines").document(medicineId)
                 .update(payload)
@@ -357,6 +374,155 @@ internal object FirestoreWarehouseMaintenanceOps {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun batchSyncMedicinePricesToCloud(
+        db: FirebaseFirestore,
+        requireUserId: () -> String,
+        warehouseId: String,
+        items: List<CloudPriceSyncItem>,
+        onProgress: (processed: Int, total: Int) -> Unit
+    ): Result<CloudPriceSyncResult> {
+        val colPath = "warehouses/$warehouseId/medicines"
+        val validIdRegex = Regex("^[a-zA-Z0-9_\\-]+$")
+        return try {
+            val activeUid = requireUserId()
+            require(warehouseId.isNotBlank()) { "Gudang belum aktif." }
+            if (items.isEmpty()) {
+                return Result.success(CloudPriceSyncResult(0, 0, 0))
+            }
+
+            val total = items.size
+            val whRef = db.collection("warehouses").document(warehouseId)
+            val colRef = whRef.collection("medicines")
+            var processed = 0
+            var syncedCount = 0
+            var missingOrFailedCount = 0
+            val sampleMissing = mutableListOf<String>()
+            var membershipChecked = false
+            var firstSingleError: FirebaseFirestoreException? = null
+
+            suspend fun ensureWarehouseMembership() {
+                if (membershipChecked) return
+                val whSnap = whRef.get().await()
+                val members = (whSnap.get("memberUids") as? List<*>)
+                    ?.filterIsInstance<String>()
+                    .orEmpty()
+                if (!whSnap.exists() || activeUid !in members) {
+                    throw IllegalStateException(
+                        "Akun Anda belum terdaftar sebagai anggota gudang ini. Masuk ulang atau gabung ulang ke gudang lalu coba lagi."
+                    )
+                }
+                membershipChecked = true
+            }
+
+            suspend fun commitSubChunk(subItems: List<Pair<CloudPriceSyncItem, Map<String, Any>>>) {
+                if (subItems.isEmpty()) return
+                val batch = db.batch()
+                subItems.forEach { (item, payload) ->
+                    batch.update(colRef.document(item.medicineId.trim()), payload)
+                }
+                try {
+                    batch.commit().await()
+                    syncedCount += subItems.size
+                    processed += subItems.size
+                    onProgress(processed.coerceAtMost(total), total)
+                } catch (batchErr: FirebaseFirestoreException) {
+                    val isIsolatable = batchErr.code == FirebaseFirestoreException.Code.NOT_FOUND ||
+                        batchErr.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+                    if (!isIsolatable) throw batchErr
+
+                    if (subItems.size == 1) {
+                        val failedItem = subItems.first().first
+                        if (firstSingleError == null) firstSingleError = batchErr
+                        missingOrFailedCount++
+                        processed++
+                        if (sampleMissing.size < 5) sampleMissing.add(failedItem.medicineName)
+                        Log.w(
+                            "PriceCloudSync",
+                            "Skipped medicineId=${failedItem.medicineId} (${batchErr.code}): ${batchErr.message}"
+                        )
+                        onProgress(processed.coerceAtMost(total), total)
+                        if (syncedCount == 0 && missingOrFailedCount >= 8 &&
+                            firstSingleError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+                        ) {
+                            throw IllegalStateException(
+                                "Server menolak pembaruan harga (PERMISSION_DENIED). " +
+                                    "Kemungkinan aturan Firestore di server belum diperbarui atau dokumen obat memiliki format lama/tidak sesuai. " +
+                                    "Contoh: ${sampleMissing.joinToString(", ")}"
+                            )
+                        }
+                        return
+                    }
+
+                    // A single deleted doc, legacy field, or missing memberUid causes Firestore rules
+                    // to reject the entire WriteBatch with PERMISSION_DENIED. Verify membership once,
+                    // then binary-split to commit all valid medicines in large batches.
+                    if (syncedCount == 0) {
+                        ensureWarehouseMembership()
+                    }
+                    val mid = subItems.size / 2
+                    commitSubChunk(subItems.subList(0, mid))
+                    commitSubChunk(subItems.subList(mid, subItems.size))
+                }
+            }
+
+            val chunks = items.chunked(CashierCalculations.PRICE_SYNC_BATCH_SIZE)
+            for (chunk in chunks) {
+                val syncNow = System.currentTimeMillis()
+                val validItems = mutableListOf<Pair<CloudPriceSyncItem, Map<String, Any>>>()
+                for (item in chunk) {
+                    val cleanId = item.medicineId.trim()
+                    if (cleanId.isEmpty() || cleanId.length > 128 || !validIdRegex.matches(cleanId)) {
+                        missingOrFailedCount++
+                        if (sampleMissing.size < 5) sampleMissing.add(item.medicineName)
+                        processed++
+                        continue
+                    }
+                    val payload = mapOf<String, Any>(
+                        "sellPrice" to item.sellPrice.coerceIn(0L, 1_000_000_000L),
+                        "retailSellPrice" to item.retailSellPrice.coerceIn(0L, 1_000_000_000L),
+                        "marginPercent" to FirestoreWarehouseMappers.safePercent(item.marginPercent, 500.0),
+                        "pricingUpdatedAtMillis" to syncNow,
+                        "updatedByUid" to activeUid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    validItems.add(item to payload)
+                }
+
+                if (validItems.isNotEmpty()) {
+                    commitSubChunk(validItems)
+                } else {
+                    onProgress(processed.coerceAtMost(total), total)
+                }
+            }
+
+            if (syncedCount == 0 && missingOrFailedCount > 0 &&
+                firstSingleError?.code == FirebaseFirestoreException.Code.PERMISSION_DENIED
+            ) {
+                return Result.failure(
+                    IllegalStateException(
+                        "Server menolak pembaruan harga (PERMISSION_DENIED) untuk seluruh $missingOrFailedCount barang yang dicek. " +
+                            "Pastikan aturan Firestore di server sesuai dan dokumen obat tidak memiliki field di luar skema. " +
+                            "Contoh: ${sampleMissing.joinToString(", ")}"
+                    )
+                )
+            }
+
+            Result.success(
+                CloudPriceSyncResult(
+                    syncedCount = syncedCount,
+                    missingOrFailedCount = missingOrFailedCount,
+                    totalCount = total,
+                    sampleMissingNames = sampleMissing
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, colPath)
             Result.failure(e)
         }
     }

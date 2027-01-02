@@ -107,6 +107,9 @@ interface CashierDao {
     @Query("SELECT * FROM cashier_catalog_cache WHERE warehouseId = :warehouseId")
     suspend fun getCatalogSnapshot(warehouseId: String): List<CashierCatalogCacheEntity>
 
+    @Query("SELECT * FROM cashier_catalog_cache WHERE medicineId = :medicineId LIMIT 1")
+    suspend fun getCatalogItemById(medicineId: String): CashierCatalogCacheEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertCatalogItems(items: List<CashierCatalogCacheEntity>)
 

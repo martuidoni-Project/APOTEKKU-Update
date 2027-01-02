@@ -24,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -33,6 +34,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -60,6 +62,7 @@ import androidx.credentials.CredentialManager
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.remote.Warehouse
+import com.example.ui.PriceCloudSyncState
 import com.example.ui.screens.signOutUser
 import com.example.ui.theme.ApotekStatusColors
 import com.example.ui.theme.JetBrainsMonoFamily
@@ -69,7 +72,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.text.NumberFormat
+import java.util.Locale
 import kotlin.math.roundToInt
+
+private fun formatIntId(value: Int): String =
+    NumberFormat.getIntegerInstance(Locale("in", "ID")).format(value)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -87,6 +95,8 @@ fun ShareAndSyncSheet(
     onDismiss: () -> Unit,
     onExportPricingBackup: (onReady: (Result<String>) -> Unit) -> Unit = {},
     onImportPricingBackup: (rawJson: String, onDone: (Result<Int>) -> Unit) -> Unit = { _, _ -> },
+    priceCloudSyncState: PriceCloudSyncState = PriceCloudSyncState.Idle,
+    onSyncAllPricesToCloud: () -> Unit = {},
     updateState: AppUpdateState = AppUpdateState.Idle,
     onCheckForUpdates: () -> Unit = {},
     onShowUpdateSheet: () -> Unit = {}
@@ -488,13 +498,117 @@ fun ShareAndSyncSheet(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "4. Cadangkan & Pulihkan Harga / Eceran",
+                        text = "4. Harga, Eceran & Sinkron Kasir Web",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Pengaturan harga jual, eceran, dan diskon PBF tersimpan di perangkat ini. Cadangkan sebelum update atau pindah HP agar tidak perlu mengisi ulang.",
+                        text = "Unggah harga jual final (kemasan & eceran, sudah termasuk diskon, PPN 11%, margin, dan pembulatan Rp 500) ke Firestore agar Kasir Web 100% sama dengan Kasir APK.",
                         style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    val isSyncingPrices = priceCloudSyncState is PriceCloudSyncState.Running
+                    Button(
+                        onClick = onSyncAllPricesToCloud,
+                        enabled = !isSyncingPrices && warehouse != null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("sync_all_prices_cloud_button"),
+                        shape = IosPillShape
+                    ) {
+                        if (isSyncingPrices) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                color = MaterialTheme.colorScheme.onPrimary,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            val running = priceCloudSyncState as PriceCloudSyncState.Running
+                            Text(
+                                text = "Menyinkronkan ${formatIntId(running.processed)} / ${formatIntId(running.total)} barang...",
+                                maxLines = 1,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "Sinkronkan Semua Harga ke Cloud",
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                    when (priceCloudSyncState) {
+                        is PriceCloudSyncState.Running -> {
+                            val progress = if (priceCloudSyncState.total > 0) {
+                                (priceCloudSyncState.processed.toFloat() / priceCloudSyncState.total.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth(),
+                                color = MaterialTheme.colorScheme.primary,
+                                trackColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                            )
+                        }
+                        is PriceCloudSyncState.Completed -> {
+                            val hasIssues = priceCloudSyncState.missingOrFailedCount > 0
+                            val bg = if (hasIssues) ApotekStatusColors.WarningBg else ApotekStatusColors.SafeBg
+                            val fg = if (hasIssues) ApotekStatusColors.Warning else ApotekStatusColors.Safe
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = bg,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = if (hasIssues) {
+                                            "Selesai: ${formatIntId(priceCloudSyncState.syncedCount)} berhasil, ${formatIntId(priceCloudSyncState.missingOrFailedCount)} tidak ditemukan/gagal dari ${formatIntId(priceCloudSyncState.totalCount)} barang."
+                                        } else {
+                                            "Selesai! ${formatIntId(priceCloudSyncState.syncedCount)} harga barang tersinkron ke Cloud."
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = fg
+                                    )
+                                    if (priceCloudSyncState.sampleMissingNames.isNotEmpty()) {
+                                        Text(
+                                            text = "Contoh gagal/tidak ditemukan di Firestore: ${priceCloudSyncState.sampleMissingNames.joinToString(", ")}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        is PriceCloudSyncState.Failed -> {
+                            Surface(
+                                shape = MaterialTheme.shapes.medium,
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.6f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "Gagal: ${priceCloudSyncState.message}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+                        PriceCloudSyncState.Idle -> Unit
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+                    Text(
+                        text = "Cadangan lokal JSON sebelum update atau pindah HP:",
+                        style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Row(

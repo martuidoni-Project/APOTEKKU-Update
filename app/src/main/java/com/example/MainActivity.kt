@@ -806,7 +806,10 @@ private fun WarehouseAppShell(
                                             fallbackMedicine = uiState.medicines.firstOrNull { it.id == medicineId }
                                         )
                                     },
-                                    onUpdatePbfDiscountStatus = cashierViewModel::updatePbfDiscountStatus
+                                    onUpdatePbfDiscountStatus = cashierViewModel::updatePbfDiscountStatus,
+                                    priceCloudSyncState = cashierState.priceCloudSyncState,
+                                    onSyncAllPricesToCloud = { cashierViewModel.syncAllPricesToCloud() },
+                                    onDismissPriceCloudSync = cashierViewModel::resetPriceCloudSyncState
                                 )
                             }
                             composable<WarehouseRoute.Suppliers> {
@@ -923,6 +926,8 @@ private fun WarehouseAppShell(
             onDismiss = { showShareAndSyncSheet = false },
             onExportPricingBackup = cashierViewModel::exportPricingBackupJson,
             onImportPricingBackup = cashierViewModel::importPricingBackupJson,
+            priceCloudSyncState = cashierState.priceCloudSyncState,
+            onSyncAllPricesToCloud = { cashierViewModel.syncAllPricesToCloud() },
             updateState = updateState,
             onCheckForUpdates = {
                 updateScope.launch {

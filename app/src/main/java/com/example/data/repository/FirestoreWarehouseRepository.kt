@@ -5,6 +5,9 @@ import android.util.Log
 import com.example.R
 import com.example.data.local.AppThemeMode
 import com.example.data.local.SessionPreferences
+import com.example.data.local.cashier.CashierCalculations
+import com.example.data.local.cashier.CloudPriceSyncItem
+import com.example.data.local.cashier.CloudPriceSyncResult
 import com.example.data.remote.InvoiceArchiveRecord
 import com.example.data.remote.InvoiceIntakeRequestItem
 import com.example.data.remote.Medicine
@@ -702,16 +705,57 @@ class FirestoreWarehouseRepository(
                             updateMap["retailUnitName"] = normalizedMed.retailUnitName.trim().ifBlank { "Strip" }.take(24)
                         }
                         if (normalizedMed.pricingUpdatedAtMillis > 0L) {
-                            updateMap["sellPrice"] = normalizedMed.sellPrice.coerceIn(0L, 1_000_000_000L)
+                            val safeMargin = normalizedMed.marginPercent.coerceIn(0.0, 500.0)
+                            val safeDisc = normalizedMed.buyDiscountPercent.coerceIn(0.0, 95.0)
+                            val safePackCount = normalizedMed.unitsPerPack.coerceIn(1, 5000)
+                            val resolvedSell = if (normalizedMed.hasCustomSellPrice && normalizedMed.sellPrice > 0L) {
+                                CashierCalculations.roundUpToCashStep(normalizedMed.sellPrice)
+                            } else {
+                                CashierCalculations.suggestSellPrice(
+                                    buyPrice = finalBuyPrice,
+                                    discountPercent = safeDisc,
+                                    includeTax11 = normalizedMed.includeTax11,
+                                    marginPercent = safeMargin
+                                )
+                            }.coerceIn(0L, 1_000_000_000L)
+                            val resolvedRetail = if (safePackCount <= 1) {
+                                resolvedSell
+                            } else if (normalizedMed.hasCustomRetailPrice && normalizedMed.retailSellPrice > 0L) {
+                                CashierCalculations.roundUpToCashStep(normalizedMed.retailSellPrice)
+                            } else {
+                                CashierCalculations.suggestRetailPrice(resolvedSell, safePackCount)
+                            }.coerceIn(0L, 1_000_000_000L)
+                            updateMap["sellPrice"] = resolvedSell
                             updateMap["hasCustomSellPrice"] = normalizedMed.hasCustomSellPrice
-                            updateMap["buyDiscountPercent"] = normalizedMed.buyDiscountPercent.coerceIn(0.0, 95.0)
+                            updateMap["buyDiscountPercent"] = safeDisc
                             updateMap["includeTax11"] = normalizedMed.includeTax11
-                            updateMap["marginPercent"] = normalizedMed.marginPercent.coerceIn(0.0, 500.0)
-                            updateMap["unitsPerPack"] = normalizedMed.unitsPerPack.coerceIn(1, 5000)
+                            updateMap["marginPercent"] = safeMargin
+                            updateMap["unitsPerPack"] = safePackCount
                             updateMap["retailUnitName"] = normalizedMed.retailUnitName.trim().ifBlank { "Strip" }.take(24)
-                            updateMap["retailSellPrice"] = normalizedMed.retailSellPrice.coerceIn(0L, 1_000_000_000L)
+                            updateMap["retailSellPrice"] = resolvedRetail
                             updateMap["hasCustomRetailPrice"] = normalizedMed.hasCustomRetailPrice
                             updateMap["pricingUpdatedAtMillis"] = normalizedMed.pricingUpdatedAtMillis.coerceAtLeast(0L)
+                        } else if (!liveMed.hasCustomSellPrice && finalBuyPrice > 0L && (finalBuyPrice != liveMed.buyPrice || liveMed.sellPrice <= 0L)) {
+                            val safeMargin = liveMed.marginPercent.coerceIn(0.0, 500.0)
+                            val safeDisc = liveMed.buyDiscountPercent.coerceIn(0.0, 95.0)
+                            val safePackCount = if (normalizedMed.unitsPerPack > 1) normalizedMed.unitsPerPack.coerceIn(1, 5000) else liveMed.unitsPerPack.coerceIn(1, 5000)
+                            val resolvedSell = CashierCalculations.suggestSellPrice(
+                                buyPrice = finalBuyPrice,
+                                discountPercent = safeDisc,
+                                includeTax11 = liveMed.includeTax11,
+                                marginPercent = safeMargin
+                            ).coerceIn(0L, 1_000_000_000L)
+                            val resolvedRetail = if (safePackCount <= 1) {
+                                resolvedSell
+                            } else if (liveMed.hasCustomRetailPrice && liveMed.retailSellPrice > 0L) {
+                                CashierCalculations.roundUpToCashStep(liveMed.retailSellPrice)
+                            } else {
+                                CashierCalculations.suggestRetailPrice(resolvedSell, safePackCount)
+                            }.coerceIn(0L, 1_000_000_000L)
+                            updateMap["sellPrice"] = resolvedSell
+                            updateMap["retailSellPrice"] = resolvedRetail
+                            updateMap["marginPercent"] = safeMargin
+                            updateMap["pricingUpdatedAtMillis"] = System.currentTimeMillis()
                         }
                         val hasIncomingPbfDiscount = normalizedMed.pbfDiscountUpdatedAtMillis > 0L
                         val safePbfStatus = when (normalizedMed.pbfDiscountStatus.uppercase()) {
@@ -849,16 +893,57 @@ class FirestoreWarehouseRepository(
                         editMap["retailUnitName"] = normalizedMed.retailUnitName.trim().ifBlank { "Strip" }.take(24)
                     }
                     if (normalizedMed.pricingUpdatedAtMillis > 0L) {
-                        editMap["sellPrice"] = normalizedMed.sellPrice.coerceIn(0L, 1_000_000_000L)
+                        val safeMargin = normalizedMed.marginPercent.coerceIn(0.0, 500.0)
+                        val safeDisc = normalizedMed.buyDiscountPercent.coerceIn(0.0, 95.0)
+                        val safePackCount = normalizedMed.unitsPerPack.coerceIn(1, 5000)
+                        val resolvedSell = if (normalizedMed.hasCustomSellPrice && normalizedMed.sellPrice > 0L) {
+                            CashierCalculations.roundUpToCashStep(normalizedMed.sellPrice)
+                        } else {
+                            CashierCalculations.suggestSellPrice(
+                                buyPrice = normalizedMed.buyPrice.coerceIn(0L, 1_000_000_000L),
+                                discountPercent = safeDisc,
+                                includeTax11 = normalizedMed.includeTax11,
+                                marginPercent = safeMargin
+                            )
+                        }.coerceIn(0L, 1_000_000_000L)
+                        val resolvedRetail = if (safePackCount <= 1) {
+                            resolvedSell
+                        } else if (normalizedMed.hasCustomRetailPrice && normalizedMed.retailSellPrice > 0L) {
+                            CashierCalculations.roundUpToCashStep(normalizedMed.retailSellPrice)
+                        } else {
+                            CashierCalculations.suggestRetailPrice(resolvedSell, safePackCount)
+                        }.coerceIn(0L, 1_000_000_000L)
+                        editMap["sellPrice"] = resolvedSell
                         editMap["hasCustomSellPrice"] = normalizedMed.hasCustomSellPrice
-                        editMap["buyDiscountPercent"] = normalizedMed.buyDiscountPercent.coerceIn(0.0, 95.0)
+                        editMap["buyDiscountPercent"] = safeDisc
                         editMap["includeTax11"] = normalizedMed.includeTax11
-                        editMap["marginPercent"] = normalizedMed.marginPercent.coerceIn(0.0, 500.0)
-                        editMap["unitsPerPack"] = normalizedMed.unitsPerPack.coerceIn(1, 5000)
+                        editMap["marginPercent"] = safeMargin
+                        editMap["unitsPerPack"] = safePackCount
                         editMap["retailUnitName"] = normalizedMed.retailUnitName.trim().ifBlank { "Strip" }.take(24)
-                        editMap["retailSellPrice"] = normalizedMed.retailSellPrice.coerceIn(0L, 1_000_000_000L)
+                        editMap["retailSellPrice"] = resolvedRetail
                         editMap["hasCustomRetailPrice"] = normalizedMed.hasCustomRetailPrice
                         editMap["pricingUpdatedAtMillis"] = normalizedMed.pricingUpdatedAtMillis.coerceAtLeast(0L)
+                    } else if (!oldMed.hasCustomSellPrice && normalizedMed.buyPrice > 0L && (normalizedMed.buyPrice != oldMed.buyPrice || oldMed.sellPrice <= 0L)) {
+                        val safeMargin = oldMed.marginPercent.coerceIn(0.0, 500.0)
+                        val safeDisc = oldMed.buyDiscountPercent.coerceIn(0.0, 95.0)
+                        val safePackCount = if (normalizedMed.unitsPerPack > 1) normalizedMed.unitsPerPack.coerceIn(1, 5000) else oldMed.unitsPerPack.coerceIn(1, 5000)
+                        val resolvedSell = CashierCalculations.suggestSellPrice(
+                            buyPrice = normalizedMed.buyPrice.coerceIn(0L, 1_000_000_000L),
+                            discountPercent = safeDisc,
+                            includeTax11 = oldMed.includeTax11,
+                            marginPercent = safeMargin
+                        ).coerceIn(0L, 1_000_000_000L)
+                        val resolvedRetail = if (safePackCount <= 1) {
+                            resolvedSell
+                        } else if (oldMed.hasCustomRetailPrice && oldMed.retailSellPrice > 0L) {
+                            CashierCalculations.roundUpToCashStep(oldMed.retailSellPrice)
+                        } else {
+                            CashierCalculations.suggestRetailPrice(resolvedSell, safePackCount)
+                        }.coerceIn(0L, 1_000_000_000L)
+                        editMap["sellPrice"] = resolvedSell
+                        editMap["retailSellPrice"] = resolvedRetail
+                        editMap["marginPercent"] = safeMargin
+                        editMap["pricingUpdatedAtMillis"] = System.currentTimeMillis()
                     }
                     val hasIncomingPbfDiscount = normalizedMed.pbfDiscountUpdatedAtMillis > 0L
                     val safePbfStatus = when (normalizedMed.pbfDiscountStatus.uppercase()) {
@@ -1239,7 +1324,10 @@ class FirestoreWarehouseRepository(
         discountPercent: Double,
         hnaPerUnit: Long? = null,
         supplierName: String? = null,
-        resetManualBuyDiscount: Boolean = false
+        resetManualBuyDiscount: Boolean = false,
+        finalSellPrice: Long? = null,
+        finalRetailSellPrice: Long? = null,
+        finalMarginPercent: Double? = null
     ): Result<Unit> = FirestoreWarehouseMaintenanceOps.updateMedicinePbfDiscountStatus(
         db = db,
         requireUserId = ::requireUserId,
@@ -1249,7 +1337,22 @@ class FirestoreWarehouseRepository(
         discountPercent = discountPercent,
         hnaPerUnit = hnaPerUnit,
         supplierName = supplierName,
-        resetManualBuyDiscount = resetManualBuyDiscount
+        resetManualBuyDiscount = resetManualBuyDiscount,
+        finalSellPrice = finalSellPrice,
+        finalRetailSellPrice = finalRetailSellPrice,
+        finalMarginPercent = finalMarginPercent
+    )
+
+    suspend fun batchSyncMedicinePricesToCloud(
+        warehouseId: String,
+        items: List<CloudPriceSyncItem>,
+        onProgress: (processed: Int, total: Int) -> Unit
+    ): Result<CloudPriceSyncResult> = FirestoreWarehouseMaintenanceOps.batchSyncMedicinePricesToCloud(
+        db = db,
+        requireUserId = ::requireUserId,
+        warehouseId = warehouseId,
+        items = items,
+        onProgress = onProgress
     )
 
     suspend fun setInvoicePaidStatus(

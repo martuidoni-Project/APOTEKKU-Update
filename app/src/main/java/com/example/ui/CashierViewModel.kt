@@ -14,7 +14,9 @@ import com.example.data.local.cashier.CashierShiftReport
 import com.example.data.local.cashier.CashierShiftSummary
 import com.example.data.local.cashier.InvoicePbfDiscountMeta
 import com.example.data.local.cashier.PbfDiscountStatus
+import com.example.data.local.cashier.toCashierProduct
 import com.example.data.remote.Medicine
+import com.example.data.remote.toFriendlyIndonesianMessage
 import com.example.data.repository.FirestoreWarehouseRepository
 import com.example.util.Formatters
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -30,6 +32,23 @@ import kotlinx.coroutines.launch
 private const val TAG = "CashierVM"
 
 @Immutable
+sealed interface PriceCloudSyncState {
+    data object Idle : PriceCloudSyncState
+    data class Running(val processed: Int, val total: Int) : PriceCloudSyncState
+    data class Completed(
+        val syncedCount: Int,
+        val missingOrFailedCount: Int,
+        val totalCount: Int,
+        val sampleMissingNames: List<String> = emptyList()
+    ) : PriceCloudSyncState
+    data class Failed(
+        val message: String,
+        val syncedBeforeFailure: Int = 0,
+        val totalCount: Int = 0
+    ) : PriceCloudSyncState
+}
+
+@Immutable
 data class CashierUiState(
     val warehouseId: String = "",
     val warehouseName: String = "Apotek Firdaus Farma",
@@ -42,6 +61,7 @@ data class CashierUiState(
     val lastReceipt: CashierSaleRecord? = null,
     val isCheckingOut: Boolean = false,
     val isSyncingShift: Boolean = false,
+    val priceCloudSyncState: PriceCloudSyncState = PriceCloudSyncState.Idle,
     val statusMessage: String? = null,
     val errorMessage: String? = null
 ) {
@@ -89,36 +109,7 @@ class CashierViewModel(
                 }
                 .combine(cartState) { (catalog, sales, shifts), cart ->
                     val pendingSales = sales.filterNot { it.synced }
-                    val rawProducts = catalog.map { entity ->
-                        CashierProduct(
-                            medicineId = entity.medicineId,
-                            barcode = entity.barcode,
-                            name = entity.name,
-                            genericName = entity.genericName,
-                            category = entity.category,
-                            unit = entity.unit,
-                            buyPrice = entity.buyPrice,
-                            sellPrice = entity.sellPrice,
-                            hasCustomSellPrice = entity.hasCustomSellPrice,
-                            warehouseStock = entity.warehouseStock,
-                            pendingSoldQty = 0,
-                            manufacturer = entity.manufacturer,
-                            rackLocation = entity.rackLocation,
-                            buyDiscountPercent = entity.buyDiscountPercent,
-                            includeTax11 = entity.includeTax11,
-                            marginPercent = entity.marginPercent,
-                            unitsPerPack = entity.unitsPerPack,
-                            retailUnitName = entity.retailUnitName,
-                            retailSellPrice = entity.retailSellPrice,
-                            hasCustomRetailPrice = entity.hasCustomRetailPrice,
-                            pendingSoldRetailUnits = 0,
-                            pbfDiscountStatus = PbfDiscountStatus.fromStorageKey(entity.pbfDiscountStatus),
-                            pbfDiscountPercent = entity.pbfDiscountPercent,
-                            pbfHnaPerUnit = entity.pbfHnaPerUnit,
-                            pbfDiscountSupplier = entity.pbfDiscountSupplier,
-                            pbfDiscountUpdatedAtMillis = entity.pbfDiscountUpdatedAtMillis
-                        )
-                    }
+                    val rawProducts = catalog.map { it.toCashierProduct() }
                     val rawProductById = rawProducts.associateBy { it.medicineId }
                     val pendingBoxesByMed = CashierCalculations.pendingSoldByMedicine(pendingSales, rawProductById)
                     val pendingBaseUnitsByMed = CashierCalculations.pendingSoldBaseUnitsByMedicine(pendingSales, rawProductById)
@@ -315,7 +306,7 @@ class CashierViewModel(
     }
 
     fun updateProductSellPrice(medicineId: String, newPrice: Long) {
-        val safePrice = newPrice.coerceAtLeast(0L)
+        val safePrice = CashierCalculations.roundUpToCashStep(newPrice.coerceAtLeast(0L))
         viewModelScope.launch {
             localRepository.updateSellPrice(medicineId, safePrice)
             cartState.update { current ->
@@ -323,7 +314,42 @@ class CashierViewModel(
                     if (item.medicineId == medicineId && !item.isRetail) item.copy(unitPrice = safePrice) else item
                 }
             }
-            emitMessage("Harga jual diperbarui: ${Formatters.formatRupiah(safePrice)}")
+            val whId = activeWarehouseId.value
+            val cached = localRepository.getCatalogProductById(medicineId)
+            val cloudSyncRes = if (whId.isNotBlank() && cached != null) {
+                val resolved = CashierCalculations.resolveFinalPricingForCloud(
+                    cached.copy(sellPrice = safePrice, hasCustomSellPrice = true)
+                )
+                warehouseRepository.updateMedicinePricingAndRetail(
+                    warehouseId = whId,
+                    medicineId = medicineId,
+                    buyDiscountPercent = cached.buyDiscountPercent,
+                    includeTax11 = cached.includeTax11,
+                    marginPercent = resolved.marginPercent,
+                    sellPrice = resolved.sellPrice,
+                    hasCustomSellPrice = true,
+                    unitsPerPack = cached.unitsPerPack,
+                    retailUnitName = cached.retailUnitName,
+                    retailSellPrice = resolved.retailSellPrice,
+                    hasCustomRetailPrice = cached.hasCustomRetailPrice
+                ).onFailure { err ->
+                    Log.w(TAG, "Failed to sync quick sellPrice update to Firestore", err)
+                }
+            } else {
+                null
+            }
+            val baseMsg = "Harga jual diperbarui: ${Formatters.formatRupiah(safePrice)}"
+            val msg = when {
+                cloudSyncRes?.isSuccess == true -> "$baseMsg (tersinkron ke Cloud)"
+                cloudSyncRes?.isFailure == true -> {
+                    val reason = cloudSyncRes.exceptionOrNull()
+                        ?.toFriendlyIndonesianMessage("gagal kirim ke server")
+                        .orEmpty()
+                    "$baseMsg (tersimpan lokal: $reason)"
+                }
+                else -> baseMsg
+            }
+            emitMessage(msg)
         }
     }
 
@@ -342,20 +368,51 @@ class CashierViewModel(
     ) {
         val safePackCount = unitsPerPack.coerceAtLeast(1)
         val safeRetailUnit = retailUnitName.trim().ifBlank { "Strip" }
-        val safePackPrice = sellPrice.coerceAtLeast(0L)
-        val safeRetailPrice = retailSellPrice.coerceAtLeast(0L)
+        val safeDisc = buyDiscountPercent.coerceIn(0.0, 95.0)
+        val safeMargin = if (marginPercent.isFinite()) marginPercent.coerceIn(0.0, 500.0) else CashierCalculations.DEFAULT_MARGIN_PERCENT
+        val effectiveBuyPrice = _uiState.value.products
+            .firstOrNull { it.medicineId == medicineId }?.buyPrice
+            ?: fallbackMedicine?.buyPrice
+            ?: 0L
+        val safePackPrice = if (hasCustomSellPrice) {
+            CashierCalculations.roundUpToCashStep(sellPrice.coerceAtLeast(0L))
+        } else {
+            val raw = sellPrice.coerceAtLeast(0L)
+            if (raw > 0L) CashierCalculations.roundUpToCashStep(raw)
+            else CashierCalculations.suggestSellPrice(
+                buyPrice = effectiveBuyPrice,
+                discountPercent = safeDisc,
+                includeTax11 = includeTax11,
+                marginPercent = safeMargin
+            )
+        }
+        val safeHasCustomRetail = safePackCount > 1 && hasCustomRetailPrice
+        val safeRetailPriceForLocal = if (safePackCount > 1) {
+            if (safeHasCustomRetail) {
+                CashierCalculations.roundUpToCashStep(retailSellPrice.coerceAtLeast(0L))
+            } else {
+                CashierCalculations.suggestRetailPrice(safePackPrice, safePackCount)
+            }
+        } else {
+            0L
+        }
+        val safeRetailPriceForCloud = if (safePackCount > 1) {
+            safeRetailPriceForLocal
+        } else {
+            safePackPrice
+        }
         viewModelScope.launch {
             localRepository.updateProductPricingAndRetail(
                 medicineId = medicineId,
-                buyDiscountPercent = buyDiscountPercent,
+                buyDiscountPercent = safeDisc,
                 includeTax11 = includeTax11,
-                marginPercent = marginPercent,
+                marginPercent = safeMargin,
                 sellPrice = safePackPrice,
                 hasCustomSellPrice = hasCustomSellPrice,
                 unitsPerPack = safePackCount,
                 retailUnitName = safeRetailUnit,
-                retailSellPrice = safeRetailPrice,
-                hasCustomRetailPrice = hasCustomRetailPrice,
+                retailSellPrice = safeRetailPriceForLocal,
+                hasCustomRetailPrice = safeHasCustomRetail,
                 warehouseId = activeWarehouseId.value,
                 fallbackMedicine = fallbackMedicine
             )
@@ -366,7 +423,7 @@ class CashierViewModel(
                         if (safePackCount > 1) {
                             item.copy(
                                 unit = safeRetailUnit,
-                                unitPrice = if (hasCustomRetailPrice) safeRetailPrice else CashierCalculations.suggestRetailPrice(safePackPrice, safePackCount),
+                                unitPrice = safeRetailPriceForLocal,
                                 unitsPerPack = safePackCount
                             )
                         } else {
@@ -382,30 +439,116 @@ class CashierViewModel(
                 warehouseRepository.updateMedicinePricingAndRetail(
                     warehouseId = whId,
                     medicineId = medicineId,
-                    buyDiscountPercent = buyDiscountPercent,
+                    buyDiscountPercent = safeDisc,
                     includeTax11 = includeTax11,
-                    marginPercent = marginPercent,
+                    marginPercent = safeMargin,
                     sellPrice = safePackPrice,
                     hasCustomSellPrice = hasCustomSellPrice,
                     unitsPerPack = safePackCount,
                     retailUnitName = safeRetailUnit,
-                    retailSellPrice = safeRetailPrice,
-                    hasCustomRetailPrice = hasCustomRetailPrice
+                    retailSellPrice = safeRetailPriceForCloud,
+                    hasCustomRetailPrice = safeHasCustomRetail
                 )
             } else {
                 null
             }
             val baseMsg = if (safePackCount > 1) {
-                "Harga ${Formatters.formatRupiah(safePackPrice)} • Eceran ${Formatters.formatRupiah(if (hasCustomRetailPrice) safeRetailPrice else CashierCalculations.suggestRetailPrice(safePackPrice, safePackCount))}/$safeRetailUnit"
+                "Harga ${Formatters.formatRupiah(safePackPrice)} • Eceran ${Formatters.formatRupiah(safeRetailPriceForLocal)}/$safeRetailUnit"
             } else {
                 "Harga jual disimpan: ${Formatters.formatRupiah(safePackPrice)}"
             }
             val msg = when {
-                cloudSyncRes?.isSuccess == true -> "$baseMsg (tersinkron ke gudang)"
-                cloudSyncRes?.isFailure == true -> "$baseMsg (tersimpan lokal)"
+                cloudSyncRes?.isSuccess == true -> "$baseMsg (tersinkron ke Cloud)"
+                cloudSyncRes?.isFailure == true -> {
+                    val reason = cloudSyncRes.exceptionOrNull()
+                        ?.toFriendlyIndonesianMessage("gagal kirim ke server")
+                        .orEmpty()
+                    "$baseMsg (tersimpan lokal: $reason)"
+                }
                 else -> baseMsg
             }
             emitMessage(msg)
+        }
+    }
+
+    fun syncAllPricesToCloud(onComplete: ((PriceCloudSyncState) -> Unit)? = null) {
+        val whId = activeWarehouseId.value
+        if (whId.isBlank()) {
+            val failed = PriceCloudSyncState.Failed("Gudang belum aktif. Pastikan Anda sudah masuk dan online.")
+            _uiState.update { it.copy(priceCloudSyncState = failed, errorMessage = failed.message) }
+            onComplete?.invoke(failed)
+            return
+        }
+        if (_uiState.value.priceCloudSyncState is PriceCloudSyncState.Running) return
+
+        viewModelScope.launch {
+            val localProducts = localRepository.getCatalogProductsSnapshot(whId)
+            if (localProducts.isEmpty()) {
+                val done = PriceCloudSyncState.Completed(syncedCount = 0, missingOrFailedCount = 0, totalCount = 0)
+                _uiState.update {
+                    it.copy(
+                        priceCloudSyncState = done,
+                        statusMessage = "Tidak ada obat di database lokal kasir untuk disinkronkan."
+                    )
+                }
+                onComplete?.invoke(done)
+                return@launch
+            }
+
+            val syncItems = localProducts.map { CashierCalculations.resolveFinalPricingForCloud(it) }
+            val total = syncItems.size
+            _uiState.update {
+                it.copy(
+                    priceCloudSyncState = PriceCloudSyncState.Running(processed = 0, total = total),
+                    errorMessage = null
+                )
+            }
+
+            val res = warehouseRepository.batchSyncMedicinePricesToCloud(
+                warehouseId = whId,
+                items = syncItems,
+                onProgress = { processed, totalCount ->
+                    _uiState.update {
+                        it.copy(priceCloudSyncState = PriceCloudSyncState.Running(processed, totalCount))
+                    }
+                }
+            )
+
+            val finalState = res.fold(
+                onSuccess = { summary ->
+                    val completed = PriceCloudSyncState.Completed(
+                        syncedCount = summary.syncedCount,
+                        missingOrFailedCount = summary.missingOrFailedCount,
+                        totalCount = summary.totalCount,
+                        sampleMissingNames = summary.sampleMissingNames
+                    )
+                    val msg = if (summary.missingOrFailedCount > 0) {
+                        "Sinkron selesai: ${summary.syncedCount} berhasil, ${summary.missingOrFailedCount} tidak ditemukan/gagal dari ${summary.totalCount} barang."
+                    } else {
+                        "Berhasil menyinkronkan harga ${summary.syncedCount} barang ke Cloud."
+                    }
+                    _uiState.update { it.copy(priceCloudSyncState = completed, statusMessage = msg) }
+                    completed
+                },
+                onFailure = { err ->
+                    val message = err.toFriendlyIndonesianMessage(
+                        "Gagal menyinkronkan harga ke Cloud. Periksa koneksi internet lalu coba lagi."
+                    )
+                    val failed = PriceCloudSyncState.Failed(
+                        message = message,
+                        totalCount = total
+                    )
+                    _uiState.update { it.copy(priceCloudSyncState = failed, errorMessage = message) }
+                    failed
+                }
+            )
+            onComplete?.invoke(finalState)
+        }
+    }
+
+    fun resetPriceCloudSyncState() {
+        if (_uiState.value.priceCloudSyncState !is PriceCloudSyncState.Running) {
+            _uiState.update { it.copy(priceCloudSyncState = PriceCloudSyncState.Idle) }
         }
     }
 
@@ -435,7 +578,7 @@ class CashierViewModel(
             }
             result.onSuccess { count ->
                 emitMessage(
-                    if (count > 0) "$count pengaturan harga & eceran dipulihkan."
+                    if (count > 0) "$count pengaturan harga dipulihkan. Ketuk Sinkronkan Semua Harga ke Cloud agar Kasir Web ikut diperbarui."
                     else "File dibaca. Pengaturan akan diterapkan saat katalog tersinkron."
                 )
             }.onFailure { err ->
@@ -468,6 +611,8 @@ class CashierViewModel(
                             entry.status == PbfDiscountStatus.DISCOUNTED -> "DISCOUNTED"
                             else -> "NO_DISCOUNT"
                         }
+                        val resolvedPrice = localRepository.getCatalogProductById(medId)
+                            ?.let { CashierCalculations.resolveFinalPricingForCloud(it) }
                         warehouseRepository.updateMedicinePbfDiscountStatus(
                             warehouseId = whId,
                             medicineId = medId,
@@ -475,7 +620,10 @@ class CashierViewModel(
                             discountPercent = safeDisc,
                             hnaPerUnit = entry.hnaPerUnit.coerceAtLeast(0L),
                             supplierName = entry.supplierName,
-                            resetManualBuyDiscount = entry.updateDiscountMeta
+                            resetManualBuyDiscount = entry.updateDiscountMeta,
+                            finalSellPrice = resolvedPrice?.sellPrice,
+                            finalRetailSellPrice = resolvedPrice?.retailSellPrice,
+                            finalMarginPercent = resolvedPrice?.marginPercent
                         ).onFailure { err ->
                             Log.w(TAG, "Failed to sync PBF discount metadata to Firestore", err)
                         }
@@ -498,11 +646,16 @@ class CashierViewModel(
             }
             val whId = activeWarehouseId.value
             if (whId.isNotBlank() && medicineId.isNotBlank()) {
+                val resolvedPrice = localRepository.getCatalogProductById(medicineId)
+                    ?.let { CashierCalculations.resolveFinalPricingForCloud(it) }
                 warehouseRepository.updateMedicinePbfDiscountStatus(
                     warehouseId = whId,
                     medicineId = medicineId,
                     status = status.storageKey,
-                    discountPercent = discountPercent
+                    discountPercent = discountPercent,
+                    finalSellPrice = resolvedPrice?.sellPrice,
+                    finalRetailSellPrice = resolvedPrice?.retailSellPrice,
+                    finalMarginPercent = resolvedPrice?.marginPercent
                 ).onFailure { err ->
                     Log.w(TAG, "Failed to sync PBF discount status to Firestore", err)
                 }

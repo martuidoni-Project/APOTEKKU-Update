@@ -1,5 +1,6 @@
 package com.example.data.repository
 
+import com.example.data.local.cashier.CashierCalculations
 import com.example.data.remote.InvoiceIntakeRequestItem
 import com.example.data.remote.Medicine
 import com.example.data.remote.MedicineBatch
@@ -86,17 +87,37 @@ internal object FirestoreWarehouseMappers {
             map["unitsPerPack"] = med.unitsPerPack.coerceIn(1, 5000)
             map["retailUnitName"] = med.retailUnitName.trim().ifBlank { "Strip" }.take(24)
         }
-        if (med.pricingUpdatedAtMillis > 0L) {
-            map["sellPrice"] = med.sellPrice.coerceIn(0L, 1_000_000_000L)
+        val safeMargin = safePercent(med.marginPercent, 500.0)
+        val safeBuyDisc = safePercent(med.buyDiscountPercent, 95.0)
+        val safePackCount = med.unitsPerPack.coerceIn(1, 5000)
+        val computedSell = if (med.hasCustomSellPrice && med.sellPrice > 0L) {
+            CashierCalculations.roundUpToCashStep(med.sellPrice)
+        } else {
+            CashierCalculations.suggestSellPrice(
+                buyPrice = med.buyPrice.coerceIn(0L, 1_000_000_000L),
+                discountPercent = safeBuyDisc,
+                includeTax11 = med.includeTax11,
+                marginPercent = safeMargin
+            )
+        }.coerceIn(0L, 1_000_000_000L)
+        val computedRetail = if (safePackCount <= 1) {
+            computedSell
+        } else if (med.hasCustomRetailPrice && med.retailSellPrice > 0L) {
+            CashierCalculations.roundUpToCashStep(med.retailSellPrice)
+        } else {
+            CashierCalculations.suggestRetailPrice(computedSell, safePackCount)
+        }.coerceIn(0L, 1_000_000_000L)
+        if (med.pricingUpdatedAtMillis > 0L || computedSell > 0L) {
+            map["sellPrice"] = computedSell
             map["hasCustomSellPrice"] = med.hasCustomSellPrice
-            map["buyDiscountPercent"] = safePercent(med.buyDiscountPercent, 95.0)
+            map["buyDiscountPercent"] = safeBuyDisc
             map["includeTax11"] = med.includeTax11
-            map["marginPercent"] = safePercent(med.marginPercent, 500.0)
-            map["unitsPerPack"] = med.unitsPerPack.coerceIn(1, 5000)
+            map["marginPercent"] = safeMargin
+            map["unitsPerPack"] = safePackCount
             map["retailUnitName"] = med.retailUnitName.trim().ifBlank { "Strip" }.take(24)
-            map["retailSellPrice"] = med.retailSellPrice.coerceIn(0L, 1_000_000_000L)
+            map["retailSellPrice"] = computedRetail
             map["hasCustomRetailPrice"] = med.hasCustomRetailPrice
-            map["pricingUpdatedAtMillis"] = med.pricingUpdatedAtMillis.coerceAtLeast(0L)
+            map["pricingUpdatedAtMillis"] = med.pricingUpdatedAtMillis.takeIf { it > 0L } ?: System.currentTimeMillis()
         }
         if (med.pbfDiscountUpdatedAtMillis > 0L) {
             val safeStatus = when (med.pbfDiscountStatus.uppercase()) {

@@ -13,7 +13,9 @@ private const val TAG = "AppCheckInit"
 private const val DEBUG_TOKEN_EXTRA = "FIREBASE_APPCHECK_DEBUG_TOKEN"
 private const val DEBUG_STORE_PREFIX = "com.google.firebase.appcheck.debug.store."
 private const val DEBUG_SECRET_KEY = "com.google.firebase.appcheck.debug.DEBUG_SECRET"
+private const val TOKEN_STORE_PREFIX = "com.google.firebase.appcheck.store."
 private const val DEBUG_INTENT_MARKER_KEY = "com.example.appcheck.INTENT_TOKEN_CONFIGURED"
+private const val RECAPTCHA_MIGRATED_KEY = "com.example.appcheck.RECAPTCHA_TOKEN_STORE_CLEARED_V2"
 private const val RECAPTCHA_SITE_KEY_RES = "recaptcha_site_key"
 
 private fun resolveRecaptchaSiteKey(context: Context): String? {
@@ -60,13 +62,22 @@ fun configureAppCheck(context: Context, intent: Intent?) {
             )
         } else if (siteKey != null) {
             // Physical device running a shared/exported debug APK without harness debug token:
-            // clear any self-generated unregistered debug secret and stale marker synchronously,
-            // then attest via reCAPTCHA Enterprise.
-            if (prefs.contains(DEBUG_SECRET_KEY) || prefs.contains(DEBUG_INTENT_MARKER_KEY)) {
+            // clear any self-generated unregistered debug secret, stale marker, and one-time
+            // cached App Check token store synchronously so reCAPTCHA Enterprise mints a fresh token.
+            val hadDebugState = prefs.contains(DEBUG_SECRET_KEY) || prefs.contains(DEBUG_INTENT_MARKER_KEY)
+            val needsOneTimeTokenClear = !prefs.getBoolean(RECAPTCHA_MIGRATED_KEY, false)
+            if (hadDebugState || needsOneTimeTokenClear) {
                 prefs.edit()
                     .remove(DEBUG_SECRET_KEY)
                     .remove(DEBUG_INTENT_MARKER_KEY)
+                    .putBoolean(RECAPTCHA_MIGRATED_KEY, true)
                     .commit()
+                val tokenStore = context.getSharedPreferences(
+                    "$TOKEN_STORE_PREFIX$persistenceKey",
+                    Context.MODE_PRIVATE
+                )
+                tokenStore.edit().clear().commit()
+                Log.d(TAG, "Cleared stale App Check debug/token store before installing reCAPTCHA provider.")
             }
             FirebaseAppCheck.getInstance().installAppCheckProviderFactory(
                 RecaptchaAppCheckProviderFactory.getInstance(siteKey)

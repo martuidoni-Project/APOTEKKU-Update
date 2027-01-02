@@ -7,6 +7,50 @@ import kotlinx.serialization.Serializable
 import kotlin.math.ceil
 import kotlin.math.roundToLong
 
+data class CloudPriceSyncItem(
+    val medicineId: String,
+    val medicineName: String,
+    val sellPrice: Long,
+    val retailSellPrice: Long,
+    val marginPercent: Double
+)
+
+data class CloudPriceSyncResult(
+    val syncedCount: Int,
+    val missingOrFailedCount: Int,
+    val totalCount: Int,
+    val sampleMissingNames: List<String> = emptyList()
+)
+
+fun CashierCatalogCacheEntity.toCashierProduct(): CashierProduct = CashierProduct(
+    medicineId = medicineId,
+    barcode = barcode,
+    name = name,
+    genericName = genericName,
+    category = category,
+    unit = unit,
+    buyPrice = buyPrice,
+    sellPrice = sellPrice,
+    hasCustomSellPrice = hasCustomSellPrice,
+    warehouseStock = warehouseStock,
+    pendingSoldQty = 0,
+    manufacturer = manufacturer,
+    rackLocation = rackLocation,
+    buyDiscountPercent = buyDiscountPercent,
+    includeTax11 = includeTax11,
+    marginPercent = marginPercent,
+    unitsPerPack = unitsPerPack,
+    retailUnitName = retailUnitName,
+    retailSellPrice = retailSellPrice,
+    hasCustomRetailPrice = hasCustomRetailPrice,
+    pendingSoldRetailUnits = 0,
+    pbfDiscountStatus = PbfDiscountStatus.fromStorageKey(pbfDiscountStatus),
+    pbfDiscountPercent = pbfDiscountPercent,
+    pbfHnaPerUnit = pbfHnaPerUnit,
+    pbfDiscountSupplier = pbfDiscountSupplier,
+    pbfDiscountUpdatedAtMillis = pbfDiscountUpdatedAtMillis
+)
+
 enum class CashierPaymentMethod(val label: String) {
     CASH("Tunai"),
     QRIS("QRIS"),
@@ -251,6 +295,52 @@ object CashierCalculations {
     const val DEFAULT_MARGIN_PERCENT = 10.0
     const val CASH_ROUNDING_STEP = 500L
     const val SYNC_CHUNK_SIZE = 70
+    const val PRICE_SYNC_BATCH_SIZE = 400
+
+    /**
+     * Resolves the exact final cashier pack & retail selling prices (rounded up to Rp 500)
+     * plus actual margin percent for Firestore cloud sync so Web Cashier matches APK 100%.
+     * Never changes custom flags; avoids returning 0 if a non-zero price can be computed from buyPrice.
+     */
+    fun resolveFinalPricingForCloud(product: CashierProduct): CloudPriceSyncItem {
+        val safeMargin = if (product.marginPercent.isFinite()) {
+            product.marginPercent.coerceIn(0.0, 500.0)
+        } else {
+            DEFAULT_MARGIN_PERCENT
+        }
+        val effectivePack = product.effectiveUnitPrice.let { computed ->
+            if (computed == 0L && product.buyPrice > 0L && !product.hasCustomSellPrice) {
+                suggestSellPrice(
+                    buyPrice = product.buyPrice,
+                    discountPercent = product.buyDiscountPercent,
+                    includeTax11 = product.includeTax11,
+                    marginPercent = safeMargin
+                )
+            } else {
+                computed
+            }
+        }.coerceIn(0L, 1_000_000_000L)
+
+        val effectiveRetail = if (!product.hasRetailOption) {
+            effectivePack
+        } else {
+            product.effectiveRetailPrice.let { computed ->
+                if (computed == 0L && effectivePack > 0L && !product.hasCustomRetailPrice) {
+                    suggestRetailPrice(effectivePack, product.unitsPerPack)
+                } else {
+                    computed
+                }
+            }
+        }.coerceIn(0L, 1_000_000_000L)
+
+        return CloudPriceSyncItem(
+            medicineId = product.medicineId,
+            medicineName = product.name.ifBlank { "Obat" },
+            sellPrice = effectivePack,
+            retailSellPrice = effectiveRetail,
+            marginPercent = safeMargin
+        )
+    }
 
     val COMMON_RETAIL_UNITS = listOf("Strip", "Tablet", "Kapsul", "Sachet", "Botol", "Ampul", "Pcs")
     val QUICK_PACK_COUNTS = listOf(5, 6, 10, 12, 20, 30, 100)
@@ -284,8 +374,16 @@ object CashierCalculations {
         if (safeBase == 0L) {
             return CashierPriceBreakdown(0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L, 0L)
         }
-        val safeDisc = discountPercent.coerceIn(0.0, 95.0)
-        val safeMargin = marginPercent.coerceIn(0.0, 500.0)
+        val safeDisc = if (discountPercent.isFinite()) {
+            discountPercent.coerceIn(0.0, 95.0)
+        } else {
+            0.0
+        }
+        val safeMargin = if (marginPercent.isFinite()) {
+            marginPercent.coerceIn(0.0, 500.0)
+        } else {
+            DEFAULT_MARGIN_PERCENT
+        }
 
         val afterDiscountDouble = safeBase.toDouble() * (1.0 - safeDisc / 100.0)
         val afterDiscount = afterDiscountDouble.roundToLong().coerceAtLeast(0L)

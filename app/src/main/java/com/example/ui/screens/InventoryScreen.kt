@@ -29,7 +29,9 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
@@ -43,6 +45,7 @@ import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -83,6 +86,9 @@ import com.example.data.remote.StockOpnameEntry
 import com.example.ui.DetectedPackageInfo
 import com.example.ui.InvoiceScanUiState
 import com.example.ui.MedicineDisplayItem
+import com.example.ui.PriceCloudSyncState
+import java.text.NumberFormat
+import java.util.Locale
 import com.example.ui.PackageScanUiState
 import com.example.ui.ReviewInvoiceLine
 import com.example.ui.WarehouseScanResult
@@ -168,7 +174,10 @@ fun InventoryScreen(
         status: PbfDiscountStatus,
         discountPercent: Double
     ) -> Unit = { _, _, _ -> },
-    onSaveMedicineWithDiscountMeta: ((Medicine, InvoicePbfDiscountMeta?) -> Unit)? = null
+    onSaveMedicineWithDiscountMeta: ((Medicine, InvoicePbfDiscountMeta?) -> Unit)? = null,
+    priceCloudSyncState: PriceCloudSyncState = PriceCloudSyncState.Idle,
+    onSyncAllPricesToCloud: () -> Unit = {},
+    onDismissPriceCloudSync: () -> Unit = {}
 ) {
     var searchQuery by remember { mutableStateOf("") }
     var debouncedSearchQuery by remember { mutableStateOf("") }
@@ -201,6 +210,7 @@ fun InventoryScreen(
     var lastUsedSupplierForNew by remember { mutableStateOf<String?>(null) }
     var lastUsedRackForNew by remember { mutableStateOf<String?>(null) }
     var pricingMedicine by remember { mutableStateOf<Medicine?>(null) }
+    var showPriceSyncDialog by remember { mutableStateOf(false) }
 
     LaunchedEffect(pendingScanResult) {
         when (pendingScanResult) {
@@ -573,6 +583,33 @@ fun InventoryScreen(
                                         showStockOpnameSheet = true
                                     },
                                     modifier = Modifier.testTag("warehouse_stock_opname_button")
+                                )
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+                                DropdownMenuItem(
+                                    text = {
+                                        Column {
+                                            Text("Sinkronkan Semua Harga ke Cloud", fontWeight = FontWeight.SemiBold)
+                                            Text(
+                                                "Samakan harga Kasir Web dengan Kasir APK",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Refresh,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        showWarehouseToolsMenu = false
+                                        showPriceSyncDialog = true
+                                        onSyncAllPricesToCloud()
+                                    },
+                                    modifier = Modifier.testTag("warehouse_sync_prices_cloud_button")
                                 )
                             }
                         }
@@ -1018,6 +1055,90 @@ fun InventoryScreen(
                 viewingBatchesItem = null
                 restockInitialAddMode = false
                 restockingMedicine = batchInspectItem.medicine
+            }
+        )
+    }
+
+    if (showPriceSyncDialog) {
+        val numberFmt = remember { NumberFormat.getIntegerInstance(Locale("in", "ID")) }
+        val isRunning = priceCloudSyncState is PriceCloudSyncState.Running
+        AlertDialog(
+            onDismissRequest = {
+                if (!isRunning) {
+                    showPriceSyncDialog = false
+                    onDismissPriceCloudSync()
+                }
+            },
+            title = {
+                Text(
+                    text = "Sinkron Harga ke Cloud",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    when (priceCloudSyncState) {
+                        PriceCloudSyncState.Idle -> {
+                            Text("Menyiapkan daftar harga dari database lokal...")
+                        }
+                        is PriceCloudSyncState.Running -> {
+                            val progress = if (priceCloudSyncState.total > 0) {
+                                (priceCloudSyncState.processed.toFloat() / priceCloudSyncState.total.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+                            Text(
+                                text = "Menyinkronkan ${numberFmt.format(priceCloudSyncState.processed)} / ${numberFmt.format(priceCloudSyncState.total)} barang...",
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            LinearProgressIndicator(
+                                progress = { progress },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = "Mohon tunggu hingga selesai. Stok dan batch obat tidak akan berubah.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        is PriceCloudSyncState.Completed -> {
+                            val hasMissing = priceCloudSyncState.missingOrFailedCount > 0
+                            Text(
+                                text = if (hasMissing) {
+                                    "Sinkron selesai: ${numberFmt.format(priceCloudSyncState.syncedCount)} berhasil, ${numberFmt.format(priceCloudSyncState.missingOrFailedCount)} tidak ditemukan/gagal dari ${numberFmt.format(priceCloudSyncState.totalCount)} barang."
+                                } else {
+                                    "Berhasil menyinkronkan ${numberFmt.format(priceCloudSyncState.syncedCount)} harga barang ke Cloud. Kasir Web kini menampilkan harga yang sama dengan Kasir APK."
+                                },
+                                color = if (hasMissing) ApotekStatusColors.Warning else ApotekStatusColors.Safe,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            if (priceCloudSyncState.sampleMissingNames.isNotEmpty()) {
+                                Text(
+                                    text = "Contoh gagal/tidak ditemukan di Firestore: ${priceCloudSyncState.sampleMissingNames.joinToString(", ")}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        is PriceCloudSyncState.Failed -> {
+                            Text(
+                                text = "Sinkronisasi gagal: ${priceCloudSyncState.message}",
+                                color = MaterialTheme.colorScheme.error,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                if (!isRunning) {
+                    Button(
+                        onClick = {
+                            showPriceSyncDialog = false
+                            onDismissPriceCloudSync()
+                        }
+                    ) {
+                        Text("Tutup")
+                    }
+                }
             }
         )
     }
